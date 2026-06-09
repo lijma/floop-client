@@ -23,6 +23,7 @@ When doing any design or prototype work, follow the floop workflow.
 - `floop review set` — **Configure review server/API key/project (MUST run before first `floop review`)**
 - `floop review` — Upload a saved version to floop-server and return a review link
 - `floop feedback` — Fetch and display reviewer comments from floop-server
+- `floop resolve <comment-id>` — Update a reviewer comment status after addressing it
 - `floop init` — Initialize a floop project (creates `.floop/`)
 - `floop enable <agent>` — Install floop skills
 - `floop prd init` / `floop prd validate` — Create and validate `.floop/prd.md` (PRD)
@@ -109,6 +110,7 @@ The loop runs as many times as needed. The user can enter or re-enter at any ste
 ┌── Collect Feedback (floop-feedback skill) ────────────────────────────────┐
 │  Run `floop feedback` to check reviewer comments                          │
 │  Analyze priorities, identify common issues                               │
+│  After publishing fixes, run `floop resolve <comment-id>` for fixed items  │
 └────────────────────────────────────────────────────────────────────┬──────┘
                                                                      ↓
                                                     Address feedback
@@ -697,7 +699,8 @@ After analyzing feedback, the typical workflow is:
    - **Component refinement** → Step D (update components.yaml)
    - **Page rebuild** → Step E (modify and regenerate HTML files)
 4. **Create new version** — after making changes, publish the updated prototype with a new version number
-5. **Monitor new feedback** — return to this skill to collect feedback on the updated version
+5. **Update addressed comments** — after the new version is successfully uploaded, mark each fixed original comment with `floop resolve <comment-id>`
+6. **Monitor new feedback** — return to this skill to collect feedback on the updated version
 
 This creates a continuous feedback loop:
 ```
@@ -742,7 +745,22 @@ floop review --version v1.1 --json-output
 - Tell the user: "New version v1.1 published. Share this link with reviewers to collect feedback on the updates."
 - Mention that previous comments remain on v1.0, and new comments will appear on v1.1
 
-**Step 4 — Continue monitoring**
+**Step 4 — Mark addressed comments after successful upload**
+
+After `floop review --version v1.1 --json-output` succeeds and the JSON includes `shareUrl`, update the status of each original comment that was actually fixed:
+
+```bash
+floop resolve cmt_abc123 --version v1.0 --status resolved
+```
+
+**Agent MUST:**
+- Only run `floop resolve` after the fixed version upload succeeds and `shareUrl` has been shown to the user
+- Use the original version label from the comment source, not the new version label, because comments belong to the version where reviewers created them
+- Resolve only comments whose feedback was addressed in the new version; leave unresolved or deferred items as `open` or set them to `in_review`
+- Parse `floop resolve <comment-id> --json-output` when automation needs confirmation of the updated status
+- Tell the user which comments were marked resolved and which remain open/in review
+
+**Step 5 — Continue monitoring**
 
 Return to this skill and run `floop feedback --version v1.1` to check for new comments on the updated version.
 

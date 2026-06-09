@@ -49,6 +49,10 @@ floop review set                                  # Step 1: configure server/API
 floop review --version <name>                         # Upload a saved version to floop-server
 floop review --server-url <url> --project-key <key>   # Configure SaaS/self-host target
 floop review --project-key <key> --api-key flp_...    # CLI values are saved to .floop/floop.env
+floop feedback                                        # Fetch comments for the latest uploaded version
+floop feedback --version <name> --json-output         # Fetch comments for a specific version
+floop resolve <comment-id>                            # Mark a comment as resolved after fixing it
+floop resolve <comment-id> --status in_review         # Move a comment back to in-review/open/resolved
 ```
 
 Use review in two steps:
@@ -67,6 +71,8 @@ FLOOP_API_KEY=flp_...
 Missing setup exits successfully with `status: setup_required` in JSON mode so Agents can read the next action. Treat it as incomplete setup, not a successful upload; a real upload result includes `shareUrl`.
 
 The file is added to `.floop/.gitignore` because it stores the API key.
+
+`floop feedback` reads comments from the latest uploaded version by default. After addressing a comment, use `floop resolve <comment-id>` to update the comment status on floop-server. Valid statuses are `open`, `in_review`, and `resolved`.
 
 `floop preview` renders its navigation shell at runtime and does not write
 `.floop/build/index.html`, so `floop review` uploads only real build artifacts.

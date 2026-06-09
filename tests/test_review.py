@@ -26,6 +26,7 @@ from floop.review import (
     save_review_env,
     save_review_config,
     upload_review,
+    update_comment_status,
     write_review_env_template,
 )
 
@@ -720,3 +721,108 @@ class TestReviewFeedback:
                 version_id="ver_1",
                 api_key="",
             )
+
+    def test_update_comment_status_sends_patch(self):
+        from unittest.mock import patch
+
+        response_data = {
+            "id": "cmt_1",
+            "versionId": "ver_1",
+            "status": "resolved",
+            "body": "Done",
+        }
+
+        with patch("floop.review._request_json") as mock_request:
+            mock_request.return_value = response_data
+
+            comment = update_comment_status(
+                server_url="https://server.example/",
+                project_key="proj 1",
+                version_id="ver/1",
+                comment_id="cmt 1",
+                status="resolved",
+                api_key="flp_secret",
+                timeout=9,
+            )
+
+            assert comment == response_data
+            mock_request.assert_called_once_with(
+                server_url="https://server.example",
+                path="/api/v1/me/projects/proj%201/versions/ver%2F1/comments/cmt%201/status",
+                method="PATCH",
+                payload={"status": "resolved"},
+                api_key="flp_secret",
+                timeout=9,
+                opener=None,
+            )
+
+    def test_update_comment_status_rejects_invalid_status(self):
+        with pytest.raises(ReviewError, match="Invalid status"):
+            update_comment_status(
+                server_url="https://server.example",
+                project_key="proj_1",
+                version_id="ver_1",
+                comment_id="cmt_1",
+                status="done",
+                api_key="flp_secret",
+            )
+
+    def test_update_comment_status_rejects_empty_comment_id(self):
+        with pytest.raises(ReviewError, match="Comment ID cannot be empty"):
+            update_comment_status(
+                server_url="https://server.example",
+                project_key="proj_1",
+                version_id="ver_1",
+                comment_id="",
+                status="resolved",
+                api_key="flp_secret",
+            )
+
+    def test_update_comment_status_rejects_empty_project_key(self):
+        with pytest.raises(ReviewError, match="Project key cannot be empty"):
+            update_comment_status(
+                server_url="https://server.example",
+                project_key="",
+                version_id="ver_1",
+                comment_id="cmt_1",
+                status="resolved",
+                api_key="flp_secret",
+            )
+
+    def test_update_comment_status_rejects_empty_version_id(self):
+        with pytest.raises(ReviewError, match="Version ID cannot be empty"):
+            update_comment_status(
+                server_url="https://server.example",
+                project_key="proj_1",
+                version_id="",
+                comment_id="cmt_1",
+                status="resolved",
+                api_key="flp_secret",
+            )
+
+    def test_update_comment_status_rejects_empty_api_key(self):
+        with pytest.raises(ReviewError, match="API key cannot be empty"):
+            update_comment_status(
+                server_url="https://server.example",
+                project_key="proj_1",
+                version_id="ver_1",
+                comment_id="cmt_1",
+                status="resolved",
+                api_key="",
+            )
+
+    def test_update_comment_status_rejects_invalid_payload(self):
+        from unittest.mock import patch
+
+        with patch("floop.review._request_json") as mock_request:
+            mock_request.return_value = {"status": "resolved"}
+
+            with pytest.raises(ReviewError, match="invalid updated comment"):
+                update_comment_status(
+                    server_url="https://server.example",
+                    project_key="proj_1",
+                    version_id="ver_1",
+                    comment_id="cmt_1",
+                    status="resolved",
+                    api_key="flp_secret",
+                )

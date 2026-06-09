@@ -1249,6 +1249,168 @@ def feedback(
 
 
 # ---------------------------------------------------------------------------
+# floop resolve — Update reviewer comment status on floop-server
+# ---------------------------------------------------------------------------
+
+
+@main.command()
+@click.argument("comment_id")
+@click.option(
+    "--status",
+    type=click.Choice(["open", "in_review", "resolved"]),
+    default="resolved",
+    help="New status for the comment (default: resolved).",
+)
+@click.option(
+    "--version",
+    default=None,
+    help="Version label the comment belongs to (default: latest version).",
+)
+@click.option(
+    "--project-dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="floop project directory (default: current directory).",
+)
+@click.option(
+    "--json-output",
+    is_flag=True,
+    default=False,
+    help="Print structured JSON instead of human-readable text.",
+)
+def resolve(
+    comment_id: str,
+    status: str,
+    version: str | None,
+    project_dir: Path | None,
+    json_output: bool,
+):
+    """Update a reviewer comment's status on floop-server.
+
+    Marks COMMENT_ID as resolved (default) after addressing the feedback.
+    Requires .floop/floop.env with FLOOP_SERVER_URL, FLOOP_PROJECT_KEY, and FLOOP_API_KEY.
+
+    \b
+    Examples:
+      floop resolve cmt_abc123
+      floop resolve cmt_abc123 --status in_review
+      floop resolve cmt_abc123 --version v1.0 --json-output
+    """
+    from floop.review import (
+        ReviewError,
+        get_review_env,
+        list_review_versions,
+        update_comment_status,
+    )
+
+    project = project_dir or Path.cwd()
+    if not (project / ".floop").is_dir():
+        raise click.ClickException(
+            f".floop/ directory not found in {project}\n"
+            "Run 'floop init' to initialize a floop project."
+        )
+
+    server_url, project_key, api_key = get_review_env(project)
+    missing = []
+    if not server_url:
+        missing.append("FLOOP_SERVER_URL")
+    if not project_key:
+        missing.append("FLOOP_PROJECT_KEY")
+    if not api_key:
+        missing.append("FLOOP_API_KEY")
+
+    if missing:
+        if json_output:
+            error_payload = {
+                "error": "SETUP_REQUIRED",
+                "message": "Review settings not configured.",
+                "missing": missing,
+                "nextCommand": "floop review set",
+            }
+            click.echo(json.dumps(error_payload, indent=2, ensure_ascii=False))
+            return
+
+        click.secho("✗ Review settings not configured", fg="red", bold=True)
+        click.echo(f"  Missing: {', '.join(missing)}")
+        click.echo("")
+        click.echo("NEXT: run 'floop review set' to configure server/API key/project, then try again.")
+        return
+
+    try:
+        versions = list_review_versions(
+            server_url=server_url,
+            project_key=project_key,
+            api_key=api_key,
+        )
+
+        if not versions:
+            if json_output:
+                click.echo(json.dumps({"error": "NO_VERSIONS", "message": "No versions found."}, indent=2))
+                raise SystemExit(1)
+
+            click.secho("✗ No versions found for this project.", fg="red", bold=True)
+            click.echo("  Publish a version first with 'floop review'.")
+            raise SystemExit(1)
+
+        if version:
+            target_version = None
+            for v in versions:
+                if v.get("versionLabel") == version:
+                    target_version = v
+                    break
+            if not target_version:
+                if json_output:
+                    error_payload = {
+                        "error": "VERSION_NOT_FOUND",
+                        "message": f"Version '{version}' not found.",
+                        "availableVersions": [v.get("versionLabel") or v.get("versionId") for v in versions],
+                    }
+                    click.echo(json.dumps(error_payload, indent=2, ensure_ascii=False))
+                    raise SystemExit(1)
+
+                click.secho(f"✗ Version '{version}' not found", fg="red", bold=True)
+                click.echo("\nAvailable versions:")
+                for v in versions:
+                    label = v.get("versionLabel") or v.get("versionId")
+                    click.echo(f"  - {label}")
+                raise SystemExit(1)
+        else:
+            target_version = max(versions, key=lambda v: v.get("uploadedAt") or "")
+
+        version_id = target_version.get("versionId")
+        version_label = target_version.get("versionLabel") or version_id
+
+        comment = update_comment_status(
+            server_url=server_url,
+            project_key=project_key,
+            version_id=version_id,
+            comment_id=comment_id,
+            status=status,
+            api_key=api_key,
+        )
+
+        if json_output:
+            click.echo(json.dumps({"comment": comment}, indent=2, ensure_ascii=False))
+            return
+
+        click.secho(
+            f"✓ Comment {comment.get('id')} set to '{comment.get('status')}'",
+            fg="green",
+            bold=True,
+        )
+        click.echo(f"  Version: {version_label}")
+
+    except ReviewError as exc:
+        if json_output:
+            error_payload = {"error": "RESOLVE_FAILED", "message": str(exc)}
+            click.echo(json.dumps(error_payload, indent=2, ensure_ascii=False))
+            raise SystemExit(1)
+
+        click.secho(f"✗ {exc}", fg="red", bold=True)
+        raise SystemExit(1)
+
+
+# ---------------------------------------------------------------------------
 # floop journey — Journey backward-check commands
 # ---------------------------------------------------------------------------
 

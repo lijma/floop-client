@@ -1240,3 +1240,249 @@ class TestFeedbackCommand:
         assert result.exit_code == 0
         assert "No comments yet for version 'v1.0'" in result.output
         assert "Share the review link with reviewers" in result.output
+
+
+class TestResolveCommand:
+    def test_resolve_without_floop_dir(self, runner, tmp_path):
+        result = runner.invoke(main, ["resolve", "cmt_1", "--project-dir", str(tmp_path)])
+
+        assert result.exit_code != 0
+        assert ".floop/" in result.output
+
+    def test_resolve_missing_config_json(self, runner, project):
+        result = runner.invoke(
+            main,
+            ["resolve", "cmt_1", "--project-dir", str(project), "--json-output"],
+        )
+
+        assert result.exit_code == 0
+        payload = json.loads(result.output)
+        assert payload["error"] == "SETUP_REQUIRED"
+        assert "FLOOP_SERVER_URL" in payload["missing"]
+
+    def test_resolve_missing_config(self, runner, project):
+        result = runner.invoke(main, ["resolve", "cmt_1", "--project-dir", str(project)])
+
+        assert result.exit_code == 0
+        assert "Review settings not configured" in result.output
+        assert "FLOOP_SERVER_URL" in result.output
+        assert "floop review set" in result.output
+
+    def test_resolve_updates_latest_version(self, runner, project):
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        versions_data = [
+            {
+                "versionId": "ver_old",
+                "versionLabel": "v1.0",
+                "status": "ready",
+                "uploadedAt": "2026-05-08T00:00:00Z",
+            },
+            {
+                "versionId": "ver_new",
+                "versionLabel": "v2.0",
+                "status": "ready",
+                "uploadedAt": "2026-05-09T00:00:00Z",
+            },
+        ]
+        comment_data = {"id": "cmt_1", "status": "resolved", "body": "Fixed"}
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            with patch("floop.review.update_comment_status") as mock_update:
+                mock_list.return_value = versions_data
+                mock_update.return_value = comment_data
+
+                result = runner.invoke(main, ["resolve", "cmt_1", "--project-dir", str(project)])
+
+        assert result.exit_code == 0
+        assert "Comment cmt_1 set to 'resolved'" in result.output
+        assert "Version: v2.0" in result.output
+        mock_update.assert_called_once_with(
+            server_url="https://server.example",
+            project_key="proj_1",
+            version_id="ver_new",
+            comment_id="cmt_1",
+            status="resolved",
+            api_key="flp_secret",
+        )
+
+    def test_resolve_updates_specific_version_json(self, runner, project):
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        versions_data = [
+            {
+                "versionId": "ver_1",
+                "versionLabel": "v1.0",
+                "status": "ready",
+                "uploadedAt": "2026-05-08T00:00:00Z",
+            }
+        ]
+        comment_data = {"id": "cmt_1", "status": "in_review", "body": "Working"}
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            with patch("floop.review.update_comment_status") as mock_update:
+                mock_list.return_value = versions_data
+                mock_update.return_value = comment_data
+
+                result = runner.invoke(
+                    main,
+                    [
+                        "resolve",
+                        "cmt_1",
+                        "--status",
+                        "in_review",
+                        "--version",
+                        "v1.0",
+                        "--project-dir",
+                        str(project),
+                        "--json-output",
+                    ],
+                )
+
+        assert result.exit_code == 0
+        payload = json.loads(result.output)
+        assert payload["comment"] == comment_data
+        mock_update.assert_called_once_with(
+            server_url="https://server.example",
+            project_key="proj_1",
+            version_id="ver_1",
+            comment_id="cmt_1",
+            status="in_review",
+            api_key="flp_secret",
+        )
+
+    def test_resolve_version_not_found_json(self, runner, project):
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            mock_list.return_value = [{"versionId": "ver_1", "versionLabel": "v1.0"}]
+
+            result = runner.invoke(
+                main,
+                [
+                    "resolve",
+                    "cmt_1",
+                    "--version",
+                    "v2.0",
+                    "--project-dir",
+                    str(project),
+                    "--json-output",
+                ],
+            )
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert payload["error"] == "VERSION_NOT_FOUND"
+        assert payload["availableVersions"] == ["v1.0"]
+
+    def test_resolve_no_versions(self, runner, project):
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            mock_list.return_value = []
+
+            result = runner.invoke(main, ["resolve", "cmt_1", "--project-dir", str(project)])
+
+        assert result.exit_code != 0
+        assert "No versions found" in result.output
+
+    def test_resolve_no_versions_json(self, runner, project):
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            mock_list.return_value = []
+
+            result = runner.invoke(
+                main,
+                ["resolve", "cmt_1", "--project-dir", str(project), "--json-output"],
+            )
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert payload["error"] == "NO_VERSIONS"
+
+    def test_resolve_version_not_found(self, runner, project):
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            mock_list.return_value = [{"versionId": "ver_1", "versionLabel": "v1.0"}]
+
+            result = runner.invoke(
+                main,
+                ["resolve", "cmt_1", "--version", "v2.0", "--project-dir", str(project)],
+            )
+
+        assert result.exit_code != 0
+        assert "Version 'v2.0' not found" in result.output
+        assert "v1.0" in result.output
+
+    def test_resolve_handles_review_error_json(self, runner, project):
+        from floop.review import ReviewError
+
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            mock_list.side_effect = ReviewError("API error")
+
+            result = runner.invoke(
+                main,
+                ["resolve", "cmt_1", "--project-dir", str(project), "--json-output"],
+            )
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert payload["error"] == "RESOLVE_FAILED"
+        assert "API error" in payload["message"]
+
+    def test_resolve_handles_review_error(self, runner, project):
+        from floop.review import ReviewError
+
+        (project / ".floop" / "floop.env").write_text(
+            "FLOOP_SERVER_URL=https://server.example\n"
+            "FLOOP_PROJECT_KEY=proj_1\n"
+            "FLOOP_API_KEY=flp_secret\n",
+            encoding="utf-8",
+        )
+
+        with patch("floop.review.list_review_versions") as mock_list:
+            mock_list.side_effect = ReviewError("API error")
+
+            result = runner.invoke(main, ["resolve", "cmt_1", "--project-dir", str(project)])
+
+        assert result.exit_code != 0
+        assert "API error" in result.output

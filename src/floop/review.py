@@ -555,3 +555,55 @@ def get_review_comments(
         raise ReviewError("Server response 'items' is not a list.")
 
     return items
+
+
+COMMENT_STATUSES = ("open", "in_review", "resolved")
+
+
+def update_comment_status(
+    *,
+    server_url: str,
+    project_key: str,
+    version_id: str,
+    comment_id: str,
+    status: str,
+    api_key: str,
+    timeout: int = 30,
+    opener: Callable | None = None,
+) -> dict:
+    """Update a comment's status on floop-server and return the updated comment."""
+    if not project_key.strip():
+        raise ReviewError("Project key cannot be empty.")
+    if not version_id.strip():
+        raise ReviewError("Version ID cannot be empty.")
+    if not comment_id.strip():
+        raise ReviewError("Comment ID cannot be empty.")
+    if not api_key.strip():
+        raise ReviewError("API key cannot be empty.")
+    if status not in COMMENT_STATUSES:
+        raise ReviewError(
+            f"Invalid status '{status}'. Choose one of: {', '.join(COMMENT_STATUSES)}."
+        )
+
+    normalized_server = normalize_server_url(server_url)
+    encoded_project = urllib.parse.quote(project_key.strip(), safe="")
+    encoded_version = urllib.parse.quote(version_id.strip(), safe="")
+    encoded_comment = urllib.parse.quote(comment_id.strip(), safe="")
+    path = (
+        f"/api/v1/me/projects/{encoded_project}"
+        f"/versions/{encoded_version}/comments/{encoded_comment}/status"
+    )
+
+    comment = _request_json(
+        server_url=normalized_server,
+        path=path,
+        method="PATCH",
+        payload={"status": status},
+        api_key=api_key,
+        timeout=timeout,
+        opener=opener,
+    )
+
+    if not isinstance(comment, dict) or not comment.get("id"):
+        raise ReviewError("Server returned invalid updated comment payload.")
+    return comment

@@ -41,6 +41,8 @@ class TestSkillContent:
         assert "floop feedback" in feedback_content
         assert "floop feedback --json-output" in feedback_content
         assert "floop feedback --version v1.0 --json-output" in feedback_content
+        assert "floop resolve <comment-id>" in feedback_content
+        assert "floop resolve cmt_abc123 --version v1.0 --status resolved" in feedback_content
         assert "GET /api/v1/me/projects/:projectKey/versions" in feedback_content
         assert "GET /api/v1/me/projects/:projectKey/versions/:versionId/comments" in feedback_content
 
@@ -58,6 +60,15 @@ class TestSkillContent:
     def test_prototype_skill_mentions_feedback_skill(self):
         prototype_content = SKILLS["prototype"]["content"]
         assert "floop-feedback skill" in prototype_content
+        assert "floop resolve <comment-id>" in prototype_content
+
+    def test_feedback_skill_resolves_addressed_comments_after_upload(self):
+        feedback_content = SKILLS["feedback"]["content"]
+        assert "After `floop review --version v1.1 --json-output` succeeds" in feedback_content
+        assert "Only run `floop resolve` after the fixed version upload succeeds" in feedback_content
+        assert "Use the original version label from the comment source" in feedback_content
+        assert "Resolve only comments whose feedback was addressed" in feedback_content
+        assert "which comments were marked resolved and which remain open/in review" in feedback_content
 
     def test_review_guidance_recommends_default_saas_url(self):
         content = "\n".join(skill["content"] for skill in SKILLS.values())
