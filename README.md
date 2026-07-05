@@ -1,133 +1,133 @@
-# floop
+# floop-client
 
-**AI prototypes degrade with every iteration. floop is the missing quality loop that keeps your Agent honest. An open-source alternative to Figma Make and Google Stitch.**
+**AI artifacts need review. floop-client is the review-loop CLI that connects fppt decks and fdesign prototypes to floop-server for structured feedback — without touching artifact internals.**
 
 [![PyPI version](https://img.shields.io/pypi/v/floop?style=for-the-badge)](https://pypi.org/project/floop/)
 [![Python](https://img.shields.io/pypi/pyversions/floop?style=for-the-badge)](https://pypi.org/project/floop/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Agents](https://img.shields.io/badge/agents-7%20supported-green?style=for-the-badge)](#supported-agents)
 [![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen?style=for-the-badge)](#)
 
 ---
 
-## The Problem: The "Disposable Prototype" Trap
+## The Problem: The "Screenshot Ping-Pong" Trap
 
-Building a UI with AI (Cursor, Claude, Copilot) always starts out feeling like magic. But as you iterate, that magic quickly turns into a mess. 
+You built a beautiful prototype with fdesign or a polished deck with fppt. Now you need feedback from your team, your client, or your stakeholders. What happens next?
 
-Because AI lacks design discipline, it hallucinates new colors, forgets your component library, and injects messy inline styles. What you hoped would be a maintainable project becomes a **disposable prototype**—a tangled codebase that you'll inevitably have to throw away and rewrite from scratch.
+Screenshots in Slack. PDFs over email. "Can you make the button bluer?" scattered across three different threads. Feedback arrives out of context, untethered from the specific page or component it references. You spend more time chasing down what people meant than actually improving the artifact.
 
-**Why does this happen?** AI is perfectly optimized to generate code *forward*, but has zero ability to enforce consistency *backward*. It's exactly like writing code without tests: it works on day one, but silently degrades with every new feature.
+**Why does this happen?** AI tools are great at *building* artifacts, but they have no built-in mechanism for *reviewing* them. Every team cobbles together their own ad-hoc feedback loop — and every loop leaks context.
 
 ```text
-WITHOUT floop
+WITHOUT floop-client
 
-  Iteration 1:  "Build a login page"  → looks perfect ✓
-  Iteration 3:  "Add a dashboard"     → hallucinates new shades of blue, adds inline CSS
-  Iteration 5:  "Add settings page"   → forgets components entirely, writes raw HTML
-  Iteration 8:  "Change brand color"  → updates 2 files, misses 6 others
-  Iteration 10: "Add onboarding"      → unmaintainable Frankenstein codebase
+  Build v1  →  Screenshot → Slack  →  "Looks good but..."  →  Where was this?
+  Build v2  →  PDF export → Email  →  "Change the header"  →  Which page?
+  Build v3  →  Loom video → Notion  →  "The spacing is off" →  Which component?
 
-  Result: The AI only generated forward. No one caught the regressions.
+  Result: Feedback is everywhere and nowhere. Context is lost.
 ```
 
 ```text
-WITH floop
+WITH floop-client
 
-  Iteration 1:  "Build a login page"  → tokens.css + components.js, validated ✓
-  Iteration 3:  "Add a dashboard"     → perfectly reuses the exact same tokens and components ✓
-  Iteration 5:  "Add settings page"   → floop catches raw tags, forces agent to rewrite them ✓
-  Iteration 8:  "Change brand color"  → update one token, rebuild — all 8 pages sync ✓
-  Iteration 10: "Add onboarding"      → pristine consistency, production-ready ✓
+  Build v1  →  floop review upload  →  shareUrl  →  Reviewers comment inline
+  Fixes     →  Build v2  →  floop review upload  →  New shareUrl
+  Comments  →  floop comments       →  Route to fppt/fdesign  →  Fix & resolve
 
-  Result: The quality loop catches what the AI misses. Every page, every iteration.
+  Result: Every comment is anchored to a version, a page, and a DOM element.
 ```
 
 ---
 
-## What floop Does
+## What floop-client Does
 
-floop forces your AI to stop writing free-form, disposable HTML and start building a structured, reusable design system. It overrides the AI's default "just generate" behavior by locking it into a strict, backward-checked workflow.
+floop-client is the **review-loop layer** between your AI-built artifacts and your reviewers. It does not build decks or prototypes — it creates version containers, uploads them to floop-server, fetches structured comments, and resolves them after fixes.
 
-Instead of generating page layouts immediately, the AI must explicitly define design tokens and components first. Then, floop acts as your project's quality gate, catching regressions (like bare HTML tags or hallucinatory colors) when the AI inevitably tries to cut corners.
+It is intentionally artifact-agnostic. fppt owns presentation logic. fdesign owns prototype logic. floop-client owns the review pipeline.
 
 ```mermaid
-flowchart TD
-    Start(["New Iteration / Request"]) --> Sketch["Step 1: Sketch & Plan"]
-    
-    subgraph "✅ Forward Validation (Building it right)"
-        Sketch --> Token["Step 2: Update Tokens"]
-        Token -.->|"floop token validate"| Token
-        Token --> Sitemap["Step 3: Update Sitemap"]
-        Sitemap --> Component["Step 4: Update Components"]
-        Component -.->|"floop component validate"| Component
+flowchart LR
+    subgraph "Build"
+        fppt["fppt<br/>Decks"]
+        fdesign["fdesign<br/>Prototypes"]
     end
-    
-    Component --> Build["Step 5: Build HTML"]
-    
-    subgraph "🔁 Backward Check (Did the AI miss anything?)"
-        Build --> Check{"Step 6: floop journey check"}
-    end
-    
-    Check -.->|"❌ Fails: Bare tags, missing references"| Token
-    Check -->|"✅ Passes: 100% consistent"| Confirm(["Step 7: User Confirm"])
-    Confirm --> Start
 
-    style Check fill:#ffe6e6,stroke:#ff6b6b,stroke-width:2px
+    subgraph "Review Loop"
+        floop["floop-client<br/>Projects · Versions · Upload · Comments"]
+    end
+
+    subgraph "Server"
+        server["floop-server<br/>Review UI · Comment Threads"]
+    end
+
+    fppt -->|"copies build into version"| floop
+    fdesign -->|"copies build into version"| floop
+    floop -->|"upload"| server
+    server -->|"comments"| floop
+    floop -->|"route fixes"| fppt
+    floop -->|"route fixes"| fdesign
+
+    style floop fill:#e8f4fd,stroke:#2563EB,stroke-width:2px
 ```
 
 ---
 
-## Why floop
+## Why floop-client
 
-### For Individuals (Makers & Founders)
-> AI delivers infinite speed, but **you** need sustainable assets.
+### For Makers & Founders
+> You ship fast. Feedback shouldn't slow you down.
 
-AI accelerates your imagination, but if you don't enforce discipline, you end up with an unmaintainable toy. floop acts as your automated safety net, ensuring your fast prototypes remain structurally sound, preventing technical debt from forcing a complete rewrite.
+Stop juggling screenshots and Slack threads. Publish a version with one command, share a single link, and get structured, anchored feedback that tells you exactly which page and element each comment refers to.
 
 ### For Teams (Designers & Developers)
-> Real projects run on design systems, not inline styles.
+> Review cycles need structure, not chaos.
 
-AI-generated code is notoriously hard to hand off because it relies on hallucinated DOM structures and hardcoded colors. By enforcing W3C DTCG tokens and a strict component YAML, floop guarantees the AI outputs developer-ready `tokens.css` and `components.js` that seamlessly merge into real production codebases.
-
+Every comment carries a priority, labels (bug, copy, layout, responsive, accessibility), and a DOM anchor. No more "the button on that one page" — reviewers click, comment, and the context travels with the feedback. After fixes, resolve comments to close the loop.
 
 ---
 
 ## Use Cases
 
-### Scenario 1: The Global Redesign
-**Problem:** "Make all the primary buttons slightly rounder, and change the brand color to purple." The AI updates the homepage perfectly, but forgets the dashboard, settings, and login pages.
+### Scenario 1: Client Review Round
+**Problem:** You built a prototype with fdesign. The client wants to review it. You export screenshots, paste them into a Google Doc, and wait. Three days later, you get back 47 comments — half of them referencing "the blue section" on "that page."
 
-**floop Solution:** The AI is instructed to update the `global.tokens.json`. You run `floop build`. Every single page across the entire project updates instantly with mathematical consistency. No manual sweeping required.
+**floop-client Solution:** Run `floop review upload --project my-app --version v1`. Share the `shareUrl`. The client clicks through the prototype on floop-server, clicks any element, and leaves anchored comments. You run `floop comments` to fetch them all, grouped by page and priority.
 
-### Scenario 2: The Multi-Page Hallucination
-**Problem:** When you ask the AI to build a list view for page 2, it invents a totally new card style with hardcoded `border-radius: 8px` and `#333` hex colors.
+### Scenario 2: Deck Stakeholder Approval
+**Problem:** You built a presentation with fppt. Marketing, Legal, and the CEO all need to sign off. Each sends feedback in a different format. You spend hours consolidating.
 
-**floop Solution:** The AI is strictly bound by `.floop/components.yaml`. When it attempts to build page 2, `floop journey check` detects the bare `<div>` tags and inline styles. The check fails, and the agent is forced to rewrite the page using the registered `DataCard` component or fail the build.
+**floop-client Solution:** One `shareUrl` for all stakeholders. Comments are threaded, labeled, and anchored to specific slides. Legal flags get a `legal` label. Marketing feedback gets `copy`. You address them, publish v2, and resolve each comment — full audit trail.
 
-### Scenario 3: Handoff to Engineering
-**Problem:** Developers refuse to touch AI prototypes because they're a tangled mess of arbitrary class names and unmaintainable inline styles.
+### Scenario 3: Continuous Iteration
+**Problem:** You're iterating fast with AI. Every build is a new version. You need to track what changed, what was reviewed, and what's still open — across multiple versions.
 
-**floop Solution:** Because floop enforced standard `tokens.css` and documented `components.js` from day one, engineers can drop these exact artifacts directly into their React/Vue/Tailwind design systems. It's production-ready CSS architecture from the start.
-
-
+**floop-client Solution:** Each version is independent with its own comment thread. `floop comments --version-id <id>` fetches feedback for a specific version. Reviewers can compare versions side-by-side on floop-server. Nothing falls through the cracks.
 
 ---
 
 ## Features
 
-- **Design System Tokens**: Manage brand variables using the W3C DTCG format (global → semantic → component).
-- **Structured Prototypes**: Compose layouts through defined components, domain logic, and journey maps.
-- **Multiple Platform Preview**: Inspect your UI seamlessly across Web, Tablet, and Mobile device shells.
-- **Code-Level Output**: Automatically compile design concepts into developer-friendly `tokens.css` and `components.js`.
-- **Multi-Version Snapshots**: Save named iterations (v1, v2) and easily compare or roll back versions in the local preview.
+- **Local Version Containers**: Create named projects and versions under `.floop/` — artifact services copy their build output in.
+- **One-Command Upload**: `floop review upload` zips and publishes a version to floop-server, returning a `shareUrl`.
+- **Structured Comments**: Fetch anchored, labeled, prioritized feedback — every comment knows its page, element, and viewport.
+- **Comment Resolution**: `floop resolve` marks feedback as addressed after fixes are published.
+- **Local Preview**: `floop preview` serves version directories locally for quick inspection before upload.
+- **Multi-Agent Support**: Install skills into 7 AI agent platforms with `floop enable`.
 
-### Highlights: The Quality Mechanisms
+### Responsibility Boundary
 
-To keep the AI in check, floop enforces a structured workflow combining manual confirmation with two automated quality gates.
+floop-client is intentionally boring. It should remain artifact-agnostic.
 
-- **🫂 Human in the Loop**: The AI never commits blindly. Every iteration pauses for your explicit review and confirmation.
-- **✅ Forward Validate**: Verifies tokens and components format and cross-references *before* the AI is allowed to build the page layout (`floop token validate`).
-- **🔁 Backward Check**: Scans the generated HTML to catch bare DOM tags, hallucinated inline CSS, or missing token references *after* the page is built (`floop journey check`).
+| Owned by floop-client | Owned by fppt / fdesign |
+|---|---|
+| `.floop/` workspace | `.fppt/` deck workspace |
+| Project & version containers | `.fdesign/` prototype workspace |
+| `floop review upload` | Deck YAML validation |
+| `floop comments` | Design token validation |
+| `floop resolve` | Component & sitemap logic |
+| `floop preview` | Theme systems |
+| Server project binding | Artifact build output |
 
 ### Supported Agents
 
@@ -160,53 +160,101 @@ floop --version
 ## Quick Start
 
 ```bash
-# 1. Initialize project
+# 1. Initialize workspace
 cd your-project
 floop init
 
 # 2. Install skills into your AI agent
 floop enable copilot     # or: cursor, claude, trae, qwen-code, opencode, openclaw
 
-# 3. Prompt your AI Agent
-# Just tell it what you want to build (e.g., "Build a SaaS dashboard").
-# The installed floop skill will take over and guide it step-by-step.
+# 3. Create a local project and version
+floop projects create my-review
+floop versions create v1 --project my-review --artifact-type fdesign --entrypoint index.html
 
-# 4. Preview the result
-floop preview
-# Opens http://localhost:<port>
+# 4. Let fppt/fdesign copy artifact files into the version directory
+#    (your AI agent handles this automatically)
+
+# 5. Configure review server and upload
+floop review set --project my-review
+floop review upload --project my-review --version v1 --json-output
+# → shareUrl: https://floop-server.vercel.app/review/...
+
+# 6. Share the link with reviewers, then fetch comments
+floop comments --project my-review --version-id <server-version-id> --json-output
+
+# 7. After fixes are published, resolve addressed comments
+floop resolve <comment-id> --project my-review --version-id <server-version-id> --status resolved
 ```
+
+---
+
+## Workspace
+
+```text
+.floop/
+├─ floop.env              # Server URL + API key (no project key)
+├─ config.json            # Workspace metadata
+└─ projects/
+   └─ <project>/
+      ├─ project.json     # Local metadata + serverProject binding
+      └─ versions/
+         └─ <version>/
+            ├─ version.json
+            └─ ...artifact files copied by fppt/fdesign...
+```
+
+---
+
+## Review Loop
+
+```
+┌── Build ──→ Version Container ──→ Upload ──→ Share ──→ Comments ──→ Fix ──┐
+│                                                                           │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+1. Artifact service (fppt/fdesign) builds and checks its output.
+2. Agent creates a local floop project/version container.
+3. Agent verifies the local project has the correct `serverProject` binding.
+4. If missing, agent runs `floop review set --project <project>`.
+5. Artifact service copies its build output into the version directory.
+6. `floop review upload` zips and uploads to floop-server.
+7. Agent shares `shareUrl` with the user.
+8. Agent fetches comments with `floop comments`.
+9. Agent routes fixes to fppt, fdesign, or floop-client.
+10. After a fixed version is uploaded, agent resolves addressed comments.
 
 ---
 
 ## For Contributors
 
-Because floop is fundamentally a tool focused on **Agent Engineering**, we welcome contributors looking to expand the toolkit of supported Agents or harden the validation mechanics of the CLI! 
+floop-client is the review-loop layer in the floop ecosystem. We welcome contributors who want to expand agent platform support or harden the upload/comment pipeline.
 
 ### Getting Started
 
 ```bash
 # 1. Fork and clone the repository
-git clone https://github.com/<your-username>/floop.git
-cd floop/floop-cli
+git clone https://github.com/lijma/floop-client.git
+cd floop-client
 
 # 2. Install inside a virtual environment for development
 pip install -e ".[test]"
 
-# 3. Run the test suite (floop maintains 100% coverage)
-pytest tests/
+# 3. Run the test suite (floop-client maintains 100% coverage)
+pytest --cov=floop --cov-report=term-missing --cov-fail-under=100
 
 # 4. Want to add a new AI Agent to `floop enable`?
-# Add yours directly in: src/floop/skills.py
+# Add yours directly in: src/floop/adapters.py
 ```
 
 ---
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=marvintalk/floop&type=Date)](https://star-history.com/#marvintalk/floop&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=lijma/floop-client&type=Date)](https://star-history.com/#lijma/floop-client&Date)
 
 ---
 
 ## License
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+This project is licensed under the [MIT License](LICENSE).

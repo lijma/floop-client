@@ -1,4 +1,4 @@
-"""floop — AI-native prototype quality toolkit."""
+"""floop-client — project/version review loop for AI artifacts."""
 
 from importlib.metadata import PackageNotFoundError, version
 

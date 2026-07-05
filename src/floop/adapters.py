@@ -42,8 +42,7 @@ class CopilotAdapter:
         instr_path = instr_dir / "floop.instructions.md"
         instr_path.write_text(
             "---\n"
-            "description: 'This project uses floop for prototype development. "
-            "Follow the floop workflow for design tokens, sitemap, components, and page generation.'\n"
+            "description: 'This project uses floop-client for artifact review projects, versions, uploads, and comments.'\n"
             "applyTo: '**'\n"
             "---\n\n"
             + INSTRUCTION,
@@ -91,7 +90,7 @@ class CursorAdapter:
         instr_path = rules_dir / "floop.mdc"
         instr_path.write_text(
             '---\n'
-            'description: "floop prototype workflow — always-on context"\n'
+            'description: "floop-client review workflow — always-on context"\n'
             'globs: \n'
             'alwaysApply: true\n'
             '---\n\n'

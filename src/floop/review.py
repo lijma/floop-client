@@ -1,8 +1,4 @@
-"""floop review upload support.
-
-Builds a ZIP archive from a saved floop version snapshot and uploads it to
-floop-server's ZIP upload API.
-"""
+"""floop-client review upload support."""
 
 from __future__ import annotations
 
@@ -20,7 +16,6 @@ from typing import Callable
 DEFAULT_SERVER_URL = "https://floop-server.vercel.app"
 CONFIG_KEY = "review"
 ENV_FILE_NAME = "floop.env"
-PROJECT_PLACEHOLDER = "<project-key>"
 API_KEY_PLACEHOLDER = "flp_..."
 
 
@@ -50,7 +45,7 @@ def load_floop_config(project_dir: Path) -> dict:
         raise ReviewError(f"Invalid .floop/config.json: {exc}") from exc
 
 
-def save_review_config(project_dir: Path, server_url: str, project_key: str) -> Path:
+def save_review_config(project_dir: Path, server_url: str) -> Path:
     """Persist non-secret review settings in .floop/config.json."""
     floop_dir = project_dir / ".floop"
     if not floop_dir.exists():
@@ -59,7 +54,6 @@ def save_review_config(project_dir: Path, server_url: str, project_key: str) -> 
     config = load_floop_config(project_dir)
     config[CONFIG_KEY] = {
         "server_url": normalize_server_url(server_url),
-        "project_key": project_key.strip(),
     }
     config_path = floop_dir / "config.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -90,15 +84,13 @@ def load_floop_env(project_dir: Path) -> dict[str, str]:
     return values
 
 
-def get_review_env(project_dir: Path) -> tuple[str | None, str | None, str | None]:
+def get_review_env(project_dir: Path) -> tuple[str | None, str | None]:
     """Return review settings from .floop/floop.env."""
     values = load_floop_env(project_dir)
     server_url = values.get("FLOOP_SERVER_URL") or values.get("FLOOP_REVIEW_SERVER_URL")
-    project_key = values.get("FLOOP_PROJECT_KEY")
     api_key = values.get("FLOOP_API_KEY")
     return (
         str(server_url) if server_url and not is_review_placeholder(server_url) else None,
-        str(project_key) if project_key and not is_review_placeholder(project_key) else None,
         str(api_key) if api_key and not is_review_placeholder(api_key) else None,
     )
 
@@ -106,7 +98,7 @@ def get_review_env(project_dir: Path) -> tuple[str | None, str | None, str | Non
 def is_review_placeholder(value: str) -> bool:
     """Return whether an env value is a setup placeholder, not a real credential."""
     stripped = value.strip()
-    return not stripped or stripped in {PROJECT_PLACEHOLDER, API_KEY_PLACEHOLDER} or stripped.startswith("<")
+    return not stripped or stripped == API_KEY_PLACEHOLDER or stripped.startswith("<")
 
 
 def ensure_review_env_gitignored(project_dir: Path) -> None:
@@ -125,17 +117,14 @@ def ensure_review_env_gitignored(project_dir: Path) -> None:
     gitignore_path.write_text(f"# Local floop secrets\n{ignore_line}\n", encoding="utf-8")
 
 
-def save_review_env(project_dir: Path, server_url: str, project_key: str, api_key: str) -> Path:
+def save_review_env(project_dir: Path, server_url: str, api_key: str) -> Path:
     """Persist review settings in .floop/floop.env for non-interactive uploads."""
     floop_dir = project_dir / ".floop"
     if not floop_dir.exists():
         raise ReviewError(".floop/ not found. Run 'floop init' first.")
 
     normalized_server = normalize_server_url(server_url)
-    clean_project = project_key.strip()
     clean_api_key = api_key.strip()
-    if not clean_project:
-        raise ReviewError("Project key cannot be empty.")
     if not clean_api_key:
         raise ReviewError("API key cannot be empty.")
 
@@ -143,7 +132,6 @@ def save_review_env(project_dir: Path, server_url: str, project_key: str, api_ke
     env_path.write_text(
         "# floop review settings. Keep this file private.\n"
         f"FLOOP_SERVER_URL={normalized_server}\n"
-        f"FLOOP_PROJECT_KEY={clean_project}\n"
         f"FLOOP_API_KEY={clean_api_key}\n",
         encoding="utf-8",
     )
@@ -155,7 +143,6 @@ def write_review_env_template(
     project_dir: Path,
     *,
     server_url: str | None = None,
-    project_key: str | None = None,
     api_key: str | None = None,
 ) -> Path:
     """Create or update .floop/floop.env with known values and placeholders."""
@@ -170,19 +157,14 @@ def write_review_env_template(
         or existing.get("FLOOP_REVIEW_SERVER_URL")
         or DEFAULT_SERVER_URL
     )
-    selected_project = (
-        project_key
-        or existing.get("FLOOP_PROJECT_KEY")
-        or PROJECT_PLACEHOLDER
-    )
     selected_api_key = api_key or existing.get("FLOOP_API_KEY") or API_KEY_PLACEHOLDER
 
     env_path = floop_dir / ENV_FILE_NAME
     env_path.write_text(
         "# floop review settings. Keep this file private.\n"
-        "# Fill FLOOP_PROJECT_KEY and FLOOP_API_KEY before running floop review.\n"
+        "# Fill FLOOP_API_KEY before running floop review.\n"
+        "# floop-server project ids are stored per local project in .floop/projects/<project>/project.json.\n"
         f"FLOOP_SERVER_URL={normalize_server_url(selected_server)}\n"
-        f"FLOOP_PROJECT_KEY={selected_project}\n"
         f"FLOOP_API_KEY={selected_api_key}\n",
         encoding="utf-8",
     )
@@ -190,52 +172,25 @@ def write_review_env_template(
     return env_path
 
 
-def get_review_config(project_dir: Path) -> tuple[str | None, str | None]:
-    """Return configured (server_url, project_key), if present."""
+def get_review_config(project_dir: Path) -> str | None:
+    """Return configured server URL, if present."""
     config = load_floop_config(project_dir)
     review_config = config.get(CONFIG_KEY) if isinstance(config, dict) else None
     if not isinstance(review_config, dict):
-        return None, None
+        return None
     server_url = review_config.get("server_url")
-    project_key = review_config.get("project_key")
-    return (
-        str(server_url) if server_url else None,
-        str(project_key) if project_key else None,
-    )
+    return str(server_url) if server_url else None
 
 
-def resolve_review_source(project_dir: Path, version: str | None) -> tuple[Path, str]:
-    """Resolve the directory and label to upload.
+def resolve_review_source(project_dir: Path, project: str, version: str) -> tuple[Path, str]:
+    """Resolve a local project version directory for upload."""
+    from floop.project import FloopProjectError, resolve_version_dir
 
-    If *version* is omitted, the latest named snapshot is used. Passing
-    ``trunk`` explicitly uploads the current .floop/build directory.
-    """
-    floop_dir = project_dir / ".floop"
-    if not floop_dir.exists():
-        raise ReviewError(".floop/ not found. Run 'floop init' first.")
-
-    if version == "trunk":
-        source_dir = floop_dir / "build"
-        if not source_dir.exists():
-            raise ReviewError(".floop/build/ not found. Run 'floop init' first.")
-        return source_dir, "trunk"
-
-    selected_version = version
-    if not selected_version:
-        from floop.prototype import version_list
-
-        versions = version_list(project_dir)
-        if not versions:
-            raise ReviewError(
-                "No saved versions found. Run 'floop version create <name>' before review, "
-                "or pass '--version trunk' to upload the current build."
-            )
-        selected_version = versions[0]["version"]
-
-    source_dir = floop_dir / "versions" / selected_version
-    if not source_dir.exists():
-        raise ReviewError(f"Version '{selected_version}' not found in .floop/versions/.")
-    return source_dir, selected_version
+    try:
+        source_dir = resolve_version_dir(project_dir, project, version)
+    except FloopProjectError as exc:
+        raise ReviewError(str(exc)) from exc
+    return source_dir, version
 
 
 def create_review_archive(source_dir: Path) -> bytes:
@@ -245,7 +200,6 @@ def create_review_archive(source_dir: Path) -> bytes:
 
     files = [path for path in sorted(source_dir.rglob("*")) if path.is_file()]
     files = [path for path in files if path.name not in {".DS_Store"}]
-    files = [path for path in files if path.relative_to(source_dir).as_posix() != "index.html"]
     if not files:
         raise ReviewError("Review source is empty; generate preview artifacts first.")
 

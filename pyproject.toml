@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "floop"
 dynamic = ["version"]
-description = "AI-native prototype quality toolkit — Agent Skill + review workflow CLI"
+description = "Project/version review loop CLI and agent skill for AI artifacts"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
