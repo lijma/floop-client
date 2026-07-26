@@ -18,8 +18,14 @@ from floop.project import (
     get_project,
     list_projects,
     list_versions,
+    resolve_project_id,
+    resolve_version_id,
     resolve_version_dir,
+    select_project,
+    select_version,
     set_project_server,
+    write_comments_cache,
+    write_upload_cache,
 )
 from floop.review import (
     DEFAULT_SERVER_URL,
@@ -44,29 +50,43 @@ PROJECT_DIR_HELP = "Workspace root directory. Defaults to the current directory;
 @click.group()
 @click.version_option(__version__, prog_name="floop")
 def main():
-    """floop-client — project/version review loop for AI artifacts."""
+    """floop-client — project/version upload and comment loop."""
 
 
 @main.command()
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
-def init(project_dir: Path):
+@click.option("--server-url", default=None, help="Initial floop-server URL to write to .floop/floop.env.")
+@click.option("--api-key", default=None, help="Initial floop API key to write to .floop/floop.env. Defaults to FLOOP_API_KEY.")
+def init(project_dir: Path, server_url: str | None, api_key: str | None):
     """Initialize a floop-client workspace."""
     root = project_dir.resolve()
-    created = ensure_workspace(root)
-    if not created:
-        click.secho("⚠ .floop/ already exists, skipping initialization.", fg="yellow")
-        return
-    click.secho("✓ floop-client workspace initialized", fg="green", bold=True)
-    click.echo("  .floop/config.json")
-    click.echo("  .floop/projects/")
+    try:
+        created = ensure_workspace(root)
+        env_api_key = api_key or os.environ.get("FLOOP_API_KEY")
+        if server_url or env_api_key:
+            resolved_server = normalize_server_url(server_url or get_review_env(root)[0] or DEFAULT_SERVER_URL)
+            if env_api_key:
+                save_review_env(root, resolved_server, env_api_key)
+            else:
+                write_review_env_template(root, server_url=resolved_server)
+    except (ReviewError, FloopProjectError) as exc:
+        click.secho(f"✗ {exc}", fg="red", err=True)
+        raise SystemExit(1) from exc
+    if created:
+        click.secho("✓ floop-client workspace initialized", fg="green", bold=True)
+    else:
+        click.secho("⚠ .floop/ already exists, updated initialization settings.", fg="yellow")
     click.echo("  .floop/floop.env")
+    click.echo("  .floop/projects.csv")
+    if server_url or env_api_key:
+        click.echo("  server settings saved")
 
 
 @main.command()
 @click.argument("agent", type=click.Choice(SUPPORTED_AGENTS, case_sensitive=False))
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
 def enable(agent: str, project_dir: Path):
-    """Install floop-client review skills into an AI agent platform."""
+    """Install the floop skill into an AI agent platform."""
     root = project_dir.resolve()
     adapter = ADAPTERS[agent]()
     created = adapter.install(root)
@@ -80,7 +100,7 @@ def enable(agent: str, project_dir: Path):
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
 @click.option("--json-output", is_flag=True, default=False, help="Output structured JSON.")
 def projects(ctx: click.Context, project_dir: Path, json_output: bool):
-    """List or create local floop artifact projects."""
+    """List, create, or select local floop projects."""
     if ctx.invoked_subcommand is not None:
         return
     _projects_list(project_dir, json_output)
@@ -100,7 +120,7 @@ def projects_list_cmd(project_dir: Path, json_output: bool):
 @click.option("--server-project", default=None, help="Optional floop-server project id/key.")
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
 def projects_create_cmd(name: str, title: str | None, server_project: str | None, project_dir: Path):
-    """Create .floop/projects/<project>/."""
+    """Create .floop/<project>/."""
     try:
         project = create_project(project_dir.resolve(), name, title=title, server_project=server_project)
     except FloopProjectError as exc:
@@ -110,6 +130,19 @@ def projects_create_cmd(name: str, title: str | None, server_project: str | None
     click.echo(f"  {project.path.relative_to(project_dir.resolve())}")
 
 
+@projects.command("use")
+@click.argument("name")
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
+def projects_use_cmd(name: str, project_dir: Path):
+    """Select the default local floop project."""
+    try:
+        project = select_project(project_dir.resolve(), name)
+    except FloopProjectError as exc:
+        click.secho(f"✗ {exc}", fg="red", err=True)
+        raise SystemExit(1) from exc
+    click.secho(f"✓ Project '{project.name}' selected", fg="green", bold=True)
+
+
 @main.group(name="project")
 def project_group():
     """Alias for project commands."""
@@ -117,6 +150,7 @@ def project_group():
 
 project_group.add_command(projects_list_cmd, "list")
 project_group.add_command(projects_create_cmd, "create")
+project_group.add_command(projects_use_cmd, "use")
 
 
 def _projects_list(project_dir: Path, json_output: bool) -> None:
@@ -133,8 +167,11 @@ def _projects_list(project_dir: Path, json_output: bool) -> None:
         return
     for item in projects_data:
         title = item.get("title") or item["name"]
+        selected = "*" if item.get("selected") else " "
         suffix = f"  server={item['serverProject']}" if item.get("serverProject") else ""
-        click.echo(f"  {item['name']}  {title}{suffix}")
+        version = f"  version={item['selectedVersion']}" if item.get("selectedVersion") else ""
+        legacy = "  legacy" if item.get("legacy") else ""
+        click.echo(f"{selected} {item['name']}  {title}{suffix}{version}{legacy}")
 
 
 @main.group(invoke_without_command=True)
@@ -146,14 +183,11 @@ def versions(ctx: click.Context, project: str | None, project_dir: Path, json_ou
     """List or create local project versions."""
     if ctx.invoked_subcommand is not None:
         return
-    if not project:
-        click.secho("✗ Missing option '--project'.", fg="red", err=True)
-        raise SystemExit(2)
     _versions_list(project_dir, project, json_output)
 
 
 @versions.command("list")
-@click.option("--project", required=True, help="Local floop project name.")
+@click.option("--project", default=None, help="Local floop project name.")
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
 @click.option("--json-output", is_flag=True, default=False, help="Output structured JSON.")
 def versions_list_cmd(project: str, project_dir: Path, json_output: bool):
@@ -165,7 +199,7 @@ def versions_list_cmd(project: str, project_dir: Path, json_output: bool):
 @click.argument("version")
 @click.option("--project", required=True, help="Local floop project name.")
 @click.option("--message", "-m", default="", help="Version note.")
-@click.option("--artifact-type", default="custom", help="Artifact owner/type, e.g. fppt or fdesign.")
+@click.option("--artifact-type", default="custom", help="Artifact owner/type.")
 @click.option("--entrypoint", default="index.html", help="Entrypoint inside the version directory.")
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
 def versions_create_cmd(
@@ -176,7 +210,7 @@ def versions_create_cmd(
     entrypoint: str,
     project_dir: Path,
 ):
-    """Create .floop/projects/<project>/versions/<version>/ for an artifact service to fill."""
+    """Create .floop/<project>/<version>/ for files to upload."""
     try:
         created = create_version(
             project_dir.resolve(),
@@ -191,7 +225,21 @@ def versions_create_cmd(
         raise SystemExit(1) from exc
     click.secho(f"✓ Version '{created.version}' created", fg="green", bold=True)
     click.echo(f"  {created.path.relative_to(project_dir.resolve())}")
-    click.echo("  next: let fppt/fdesign copy artifact files into this directory")
+    click.echo("  next: put uploadable files in this directory")
+
+
+@versions.command("use")
+@click.argument("version")
+@click.option("--project", default=None, help="Local floop project name.")
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
+def versions_use_cmd(version: str, project: str | None, project_dir: Path):
+    """Select the default version for a local project."""
+    try:
+        selected = select_version(project_dir.resolve(), project, version)
+    except FloopProjectError as exc:
+        click.secho(f"✗ {exc}", fg="red", err=True)
+        raise SystemExit(1) from exc
+    click.secho(f"✓ Version '{selected.selected_version}' selected for project '{selected.name}'", fg="green", bold=True)
 
 
 @main.group(name="version")
@@ -201,9 +249,10 @@ def version_group():
 
 version_group.add_command(versions_list_cmd, "list")
 version_group.add_command(versions_create_cmd, "create")
+version_group.add_command(versions_use_cmd, "use")
 
 
-def _versions_list(project_dir: Path, project: str, json_output: bool) -> None:
+def _versions_list(project_dir: Path, project: str | None, json_output: bool) -> None:
     try:
         data = [version.to_dict() for version in list_versions(project_dir.resolve(), project)]
     except FloopProjectError as exc:
@@ -223,7 +272,7 @@ def _versions_list(project_dir: Path, project: str, json_output: bool) -> None:
 @main.group(invoke_without_command=True)
 @click.pass_context
 def review(ctx: click.Context):
-    """Configure review server and upload local versions."""
+    """Configure server access and upload local versions."""
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
@@ -231,7 +280,7 @@ def review(ctx: click.Context):
 @review.command("set")
 @click.option("--project", default=None, help="Local floop project to bind to the selected floop-server project.")
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
-@click.option("--server-url", default=DEFAULT_SERVER_URL, help="floop-server base URL.")
+@click.option("--server-url", default=None, help="floop-server base URL. Defaults to existing env or confirmed floop SaaS.")
 @click.option("--api-key", default=None, help="floop API key. Defaults to FLOOP_API_KEY.")
 @click.option("--server-project", default=None, help="Use an existing floop-server project id/key.")
 @click.option("--project-name", default=None, help="Create/select server project by name when needed.")
@@ -240,7 +289,7 @@ def review(ctx: click.Context):
 def review_set_cmd(
     project: str | None,
     project_dir: Path,
-    server_url: str,
+    server_url: str | None,
     api_key: str | None,
     server_project: str | None,
     project_name: str | None,
@@ -251,11 +300,19 @@ def review_set_cmd(
     root = project_dir.resolve()
     try:
         ensure_workspace(root)
-        resolved_server = normalize_server_url(server_url)
-        resolved_api_key = api_key or os.environ.get("FLOOP_API_KEY")
+        env_server, env_api_key = get_review_env(root)
+        resolved_server = _resolve_review_set_server(server_url, env_server, json_output=json_output)
+        resolved_api_key = api_key or env_api_key or os.environ.get("FLOOP_API_KEY")
         if not resolved_api_key:
-            write_review_env_template(root, server_url=resolved_server)
-            resolved_api_key = click.prompt("floop API key", hide_input=True)
+            env_path = write_review_env_template(root, server_url=resolved_server)
+            raise ReviewError(
+                "FLOOP_API_KEY is required after choosing a floop server. "
+                f"Open {resolved_server}/dashboard, use the top-right user menu, "
+                "choose 'API Keys', and create a key. "
+                f"Set it in {env_path.relative_to(root)}, pass --api-key <key>, "
+                "or run with FLOOP_API_KEY=<key> in the environment. "
+                f"Then retry: floop review set --project {project or '<project>'} --server-url {resolved_server}"
+            )
         projects_data = list_review_projects(server_url=resolved_server, api_key=resolved_api_key, timeout=timeout)
         active_projects = [item for item in projects_data if item.get("status") != "suspended"]
         selected = None
@@ -299,8 +356,8 @@ def review_set_cmd(
 
 
 @review.command("upload")
-@click.option("--project", required=True, help="Local floop project name.")
-@click.option("--version", required=True, help="Local floop version name.")
+@click.option("--project", default=None, help="Local floop project name.")
+@click.option("--version", default=None, help="Local floop version name.")
 @click.option("--server-url", default=None, help="Override floop-server base URL.")
 @click.option("--server-project", default=None, help="Override floop-server project id/key.")
 @click.option("--api-key", default=None, help="Override floop API key.")
@@ -308,8 +365,8 @@ def review_set_cmd(
 @click.option("--json-output", is_flag=True, default=False, help="Output structured JSON.")
 @click.option("--timeout", type=int, default=60, help="HTTP upload timeout in seconds.")
 def review_upload_cmd(
-    project: str,
-    version: str,
+    project: str | None,
+    version: str | None,
     server_url: str | None,
     server_project: str | None,
     api_key: str | None,
@@ -322,7 +379,9 @@ def review_upload_cmd(
     try:
         env_server, env_api_key = get_review_env(root)
         resolved_server = normalize_server_url(server_url or env_server or DEFAULT_SERVER_URL)
-        local_project = get_project(root, project)
+        local_project_id = resolve_project_id(root, project)
+        local_version_id = resolve_version_id(root, local_project_id, version)
+        local_project = get_project(root, local_project_id)
         resolved_project = server_project or local_project.server_project
         resolved_api_key = api_key or env_api_key or os.environ.get("FLOOP_API_KEY")
         if not resolved_project or not resolved_api_key:
@@ -332,23 +391,33 @@ def review_upload_cmd(
                 "uploaded": False,
                 "envPath": str(env_path.relative_to(root)),
                 "missing": [name for name, value in {"localProject.serverProject": resolved_project, "FLOOP_API_KEY": resolved_api_key}.items() if not value],
-                "nextCommand": f"floop review set --project {project}",
+                "nextCommand": f"floop review set --project {local_project_id}",
             }
             if json_output:
                 click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
                 return
             click.secho("⚠ floop review setup required", fg="yellow")
-            click.echo(f"NEXT: run 'floop review set --project {project}'.")
+            click.echo(f"NEXT: run 'floop review set --project {local_project_id}'.")
             return
-        version_dir = resolve_version_dir(root, project, version)
+        version_dir = resolve_version_dir(root, local_project_id, local_version_id)
         archive = create_review_archive(version_dir)
         result = upload_review(
             server_url=resolved_server,
             project_key=resolved_project,
             api_key=resolved_api_key,
             archive_bytes=archive,
-            version_label=version,
+            version_label=local_version_id,
             timeout=timeout,
+        )
+        write_upload_cache(
+            version_dir,
+            {
+                "serverUrl": resolved_server,
+                "serverProject": resolved_project,
+                "localProject": local_project_id,
+                "version": local_version_id,
+                "result": result,
+            },
         )
     except (ReviewError, FloopProjectError) as exc:
         click.secho(f"✗ {exc}", fg="red", err=True)
@@ -357,8 +426,8 @@ def review_upload_cmd(
         "uploaded": True,
         "serverUrl": resolved_server,
         "serverProject": resolved_project,
-        "localProject": project,
-        "version": version,
+        "localProject": local_project_id,
+        "version": local_version_id,
         "versionId": result.get("versionId"),
         "previewUrl": result.get("previewUrl"),
         "shareUrl": result.get("shareUrl"),
@@ -367,13 +436,15 @@ def review_upload_cmd(
         click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
         return
     click.secho("✓ Review version uploaded", fg="green", bold=True)
-    click.echo(f"  version: {version}")
-    click.echo(f"  share: {payload['shareUrl']}")
+    click.echo(f"  version: {local_version_id}")
+    click.echo(f"  preview: {payload['previewUrl']}")
+    click.echo("  share: open the preview UI and click Share")
 
 
 @main.command("comments")
 @click.option("--project", default=None, help="Local floop project whose server binding should be used.")
 @click.option("--version-id", required=True, help="floop-server version id.")
+@click.option("--version", default=None, help="Local floop version for comment cache.")
 @click.option("--server-url", default=None, help="Override floop-server base URL.")
 @click.option("--server-project", default=None, help="Override floop-server project id/key.")
 @click.option("--api-key", default=None, help="Override floop API key.")
@@ -383,6 +454,7 @@ def review_upload_cmd(
 def comments_cmd(
     project: str | None,
     version_id: str,
+    version: str | None,
     server_url: str | None,
     server_project: str | None,
     api_key: str | None,
@@ -401,6 +473,18 @@ def comments_cmd(
             api_key=resolved_api_key,
             timeout=timeout,
         )
+        local_project_id = resolve_project_id(root, project) if project or not server_project else None
+        local_version_id = None
+        if local_project_id:
+            try:
+                local_version_id = resolve_version_id(root, local_project_id, version)
+            except FloopProjectError:
+                local_version_id = None
+        if local_project_id and local_version_id:
+            write_comments_cache(
+                resolve_version_dir(root, local_project_id, local_version_id),
+                {"serverProject": resolved_project, "versionId": version_id, "comments": comments},
+            )
     except (ReviewError, FloopProjectError) as exc:
         click.secho(f"✗ {exc}", fg="red", err=True)
         raise SystemExit(1) from exc
@@ -437,7 +521,7 @@ def resolve_cmd(
     json_output: bool,
     timeout: int,
 ):
-    """Update a comment status after the artifact owner fixes feedback."""
+    """Update a comment status after a new version addresses it."""
     root = project_dir.resolve()
     try:
         resolved_server, resolved_project, resolved_api_key = _resolve_review_settings(root, server_url, server_project, api_key, project)
@@ -500,7 +584,15 @@ def _resolve_review_settings(
 ) -> tuple[str, str, str]:
     env_server, env_api_key = get_review_env(project_dir)
     resolved_server = normalize_server_url(server_url or env_server or DEFAULT_SERVER_URL)
-    local_binding = get_project(project_dir, local_project).server_project if local_project else None
+    resolved_local_project = None
+    if local_project:
+        resolved_local_project = resolve_project_id(project_dir, local_project)
+    elif not server_project:
+        try:
+            resolved_local_project = resolve_project_id(project_dir)
+        except FloopProjectError:
+            resolved_local_project = None
+    local_binding = get_project(project_dir, resolved_local_project).server_project if resolved_local_project else None
     resolved_project = server_project or local_binding
     resolved_api_key = api_key or env_api_key or os.environ.get("FLOOP_API_KEY")
     missing = []
@@ -509,12 +601,24 @@ def _resolve_review_settings(
     if not resolved_api_key:
         missing.append("FLOOP_API_KEY")
     if missing:
-        if local_project:
-            next_step = f"Run 'floop review set --project {local_project}'."
+        if resolved_local_project:
+            next_step = f"Run 'floop review set --project {resolved_local_project}'."
         else:
             next_step = "Pass --project <local-project> or --server-project <server-project>."
         raise ReviewError(f"Review setup required. Missing: {', '.join(missing)}. {next_step}")
     return resolved_server, resolved_project, resolved_api_key
+
+
+def _resolve_review_set_server(server_url: str | None, env_server: str | None, *, json_output: bool) -> str:
+    if server_url:
+        return normalize_server_url(server_url)
+    if env_server and env_server != DEFAULT_SERVER_URL:
+        return normalize_server_url(env_server)
+    if json_output:
+        return normalize_server_url(env_server or DEFAULT_SERVER_URL)
+    if click.confirm(f"Use floop SaaS server ({DEFAULT_SERVER_URL})?", default=True):
+        return normalize_server_url(DEFAULT_SERVER_URL)
+    return normalize_server_url(click.prompt("floop server URL"))
 
 
 if __name__ == "__main__":

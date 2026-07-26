@@ -13,6 +13,7 @@ from floop.review import (
     absolute_server_url,
     create_review_archive,
     create_review_project,
+    ensure_review_env_gitignored,
     get_review_comments,
     get_review_config,
     get_review_env,
@@ -22,7 +23,6 @@ from floop.review import (
     load_floop_env,
     normalize_server_url,
     resolve_review_source,
-    save_review_config,
     save_review_env,
     update_comment_status,
     upload_review,
@@ -44,14 +44,19 @@ class FakeResponse:
         self.closed = True
 
 
-def test_review_env_and_config(tmp_path):
-    assert load_floop_config(tmp_path) == {}
+def test_review_env(tmp_path):
     ensure_workspace(tmp_path)
-    assert load_floop_config(tmp_path)["client"] == "floop-client"
+    assert load_floop_config(tmp_path) == {}
     assert get_review_config(tmp_path) is None
-
-    save_review_config(tmp_path, "https://example.com/")
-    assert get_review_config(tmp_path) == "https://example.com"
+    (tmp_path / ".floop" / "config.json").write_text(
+        json.dumps({"review": {"server_url": "https://legacy.example.com"}}),
+        encoding="utf-8",
+    )
+    assert get_review_config(tmp_path) == "https://legacy.example.com"
+    (tmp_path / ".floop" / "config.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ReviewError, match="Invalid .floop/config.json"):
+        load_floop_config(tmp_path)
+    (tmp_path / ".floop" / "config.json").unlink()
 
     write_review_env_template(tmp_path, server_url="https://example.com/")
     assert get_review_env(tmp_path) == ("https://example.com", None)
@@ -59,11 +64,8 @@ def test_review_env_and_config(tmp_path):
 
     save_review_env(tmp_path, "https://example.com/", "secret")
     assert get_review_env(tmp_path) == ("https://example.com", "secret")
-    assert "/floop.env" in (tmp_path / ".floop" / ".gitignore").read_text(encoding="utf-8")
-
-    (tmp_path / ".floop" / "config.json").write_text("{", encoding="utf-8")
-    with pytest.raises(ReviewError, match="Invalid .floop/config.json"):
-        load_floop_config(tmp_path)
+    ensure_review_env_gitignored(tmp_path)
+    assert not (tmp_path / ".floop" / ".gitignore").exists()
 
 
 def test_env_parsing_errors_and_quotes(tmp_path):
@@ -82,17 +84,8 @@ def test_env_parsing_errors_and_quotes(tmp_path):
         load_floop_env(tmp_path)
 
 
-def test_gitignore_branches_and_legacy_server_env(tmp_path):
+def test_legacy_server_env(tmp_path):
     ensure_workspace(tmp_path)
-    gitignore = tmp_path / ".floop" / ".gitignore"
-    gitignore.write_text("existing", encoding="utf-8")
-    save_review_env(tmp_path, "https://example.com", "k")
-    assert "existing\n/floop.env\n" in gitignore.read_text(encoding="utf-8")
-
-    gitignore.unlink()
-    save_review_env(tmp_path, "https://example.com", "k")
-    assert "Local floop secrets" in gitignore.read_text(encoding="utf-8")
-
     (tmp_path / ".floop" / "floop.env").write_text(
         "FLOOP_REVIEW_SERVER_URL=https://legacy.example.com\nFLOOP_API_KEY=k\n",
         encoding="utf-8",
@@ -108,7 +101,9 @@ def test_normalize_and_save_errors(tmp_path):
 
     with pytest.raises(ReviewError, match="floop init"):
         save_review_env(tmp_path, "https://example.com", "k")
-    with pytest.raises(ReviewError, match="floop init"):
+    with pytest.raises(ReviewError, match="floop.env"):
+        from floop.review import save_review_config
+
         save_review_config(tmp_path, "https://example.com")
     with pytest.raises(ReviewError, match="floop init"):
         write_review_env_template(tmp_path)
@@ -130,7 +125,7 @@ def test_resolve_source_and_archive(tmp_path):
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         assert "index.html" in archive.namelist()
         assert ".DS_Store" not in archive.namelist()
-        assert "version.json" in archive.namelist()
+        assert "floop.version.json" not in archive.namelist()
 
     with pytest.raises(ReviewError, match="not found"):
         resolve_review_source(tmp_path, "demo", "missing")
@@ -201,10 +196,15 @@ def test_upload_versions_comments_and_status(monkeypatch):
         upload_review(server_url="https://server", project_key="p", api_key="", archive_bytes=b"x", version_label="v")
 
     def no_share(_request, timeout):
+        return FakeResponse({"versionId": "v", "previewUrl": "/preview/v"})
+
+    assert upload_review(server_url="https://server", project_key="p", api_key="k", archive_bytes=b"x", version_label="v", opener=no_share)["previewUrl"] == "https://server/preview/v"
+
+    def no_preview(_request, timeout):
         return FakeResponse({"versionId": "v"})
 
-    with pytest.raises(ReviewError, match="shareUrl"):
-        upload_review(server_url="https://server", project_key="p", api_key="k", archive_bytes=b"x", version_label="v", opener=no_share)
+    with pytest.raises(ReviewError, match="previewUrl"):
+        upload_review(server_url="https://server", project_key="p", api_key="k", archive_bytes=b"x", version_label="v", opener=no_preview)
 
     def request_stub(**kwargs):
         path = kwargs["path"]

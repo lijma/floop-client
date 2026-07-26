@@ -2,14 +2,22 @@ from floop.adapters import ADAPTERS, SUPPORTED_AGENTS
 from floop.skills import INSTRUCTION, SKILLS
 
 
-def test_skill_contract_is_review_only():
-    assert list(SKILLS) == ["review"]
-    content = SKILLS["review"]["content"]
+def test_skill_contract_is_floop_only():
+    assert list(SKILLS) == ["floop"]
+    assert SKILLS["floop"]["name"] == "floop"
+    content = SKILLS["floop"]["content"]
     assert "floop versions create" in content
     assert "floop review upload" in content
-    assert "fppt owns" in content
-    assert "fdesign owns" in content
-    assert "design tokens" in INSTRUCTION
+    assert "server comments" in content
+    assert "<server-url>/dashboard" in content
+    assert "API Keys" in content
+    assert "previewUrl" in content
+    assert "Do not require `shareUrl`" in content
+    combined = INSTRUCTION + content
+    assert "floop-review" not in combined
+    assert "prototype" not in combined.lower()
+    assert "feedback" not in combined.lower()
+    assert "fdesign" not in combined.lower()
 
 
 def test_supported_agents_install_review_skill(tmp_path):
@@ -20,9 +28,41 @@ def test_supported_agents_install_review_skill(tmp_path):
         created = adapter_class().install(project_dir)
         assert created
         combined = "\n".join(path.read_text(encoding="utf-8") for path in created)
-        assert "floop-client" in combined
-        assert ".floop/projects/<project>/versions/<version>/" in combined
-        assert "floop-review" in combined or agent in {"cursor", "trae", "qwen-code"}
+        assert "floop" in combined
+        assert ".floop/<projectid>/<version>/" in combined
+        assert "floop-review" not in combined
+
+
+def test_install_removes_legacy_floop_skill_names(tmp_path):
+    legacy_names = ["floop-feedback", "floop-prototype", "floop-review"]
+    for base in [
+        tmp_path / ".github" / "skills",
+        tmp_path / ".claude" / "skills",
+        tmp_path / ".opencode" / "skills",
+        tmp_path / ".openclaw" / "skills",
+    ]:
+        for name in legacy_names:
+            (base / name).mkdir(parents=True)
+            (base / name / "SKILL.md").write_text("old", encoding="utf-8")
+    rules = tmp_path / ".cursor" / "rules"
+    rules.mkdir(parents=True)
+    for name in legacy_names:
+        (rules / f"{name}.mdc").write_text("old", encoding="utf-8")
+
+    for adapter_class in ADAPTERS.values():
+        adapter_class().install(tmp_path)
+
+    assert (tmp_path / ".github" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".claude" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".opencode" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".openclaw" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".cursor" / "rules" / "floop.mdc").is_file()
+    for name in legacy_names:
+        assert not (tmp_path / ".github" / "skills" / name).exists()
+        assert not (tmp_path / ".claude" / "skills" / name).exists()
+        assert not (tmp_path / ".opencode" / "skills" / name).exists()
+        assert not (tmp_path / ".openclaw" / "skills" / name).exists()
+        assert not (rules / f"{name}.mdc").exists()
 
 
 def test_agents_md_section_is_replaced(tmp_path):
@@ -33,7 +73,7 @@ def test_agents_md_section_is_replaced(tmp_path):
     assert "old" not in content
     assert "before" in content
     assert "after" in content
-    assert "floop-review" in content
+    assert "**floop**" in content
 
 
 def test_claude_section_is_replaced(tmp_path):
@@ -43,7 +83,7 @@ def test_claude_section_is_replaced(tmp_path):
     content = claude.read_text(encoding="utf-8")
     assert "old" not in content
     assert "intro" in content
-    assert "floop-review" in content
+    assert "**floop**" in content
 
 
 def test_adapter_append_and_missing_marker_paths(tmp_path):

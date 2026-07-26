@@ -4,22 +4,65 @@ from click.testing import CliRunner
 
 from floop.cli import main
 from floop.project import create_project, create_version, ensure_workspace, set_project_server
-from floop.review import save_review_env
+from floop.review import get_review_env, save_review_env
 
 
 def test_init_and_help(tmp_path):
     runner = CliRunner()
     result = runner.invoke(main, ["--help"], catch_exceptions=False)
     assert result.exit_code == 0
-    assert "project/version review loop" in result.output
+    assert "project/version upload and comment loop" in result.output
+
+    result = runner.invoke(main, ["--version"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "0.0.0" not in result.output
 
     result = runner.invoke(main, ["init", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 0
-    assert (tmp_path / ".floop" / "projects").is_dir()
+    assert (tmp_path / ".floop" / "projects.csv").is_file()
 
     result = runner.invoke(main, ["init", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 0
     assert "already exists" in result.output
+
+
+def test_init_accepts_server_url_and_api_key(tmp_path):
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        [
+            "init",
+            "--project-dir",
+            str(tmp_path),
+            "--server-url",
+            "http://localhost:3000/",
+            "--api-key",
+            "key",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "server settings saved" in result.output
+    assert get_review_env(tmp_path) == ("http://localhost:3000", "key")
+
+    result = runner.invoke(
+        main,
+        ["init", "--project-dir", str(tmp_path), "--server-url", "https://server"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "updated initialization settings" in result.output
+    assert get_review_env(tmp_path) == ("https://server", "key")
+
+    other = tmp_path / "other"
+    other.mkdir()
+    result = runner.invoke(
+        main,
+        ["init", "--project-dir", str(other), "--server-url", "bad"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "must start" in result.output
 
 
 def test_projects_and_versions_commands(tmp_path):
@@ -38,7 +81,9 @@ def test_projects_and_versions_commands(tmp_path):
     assert "agent-talk" in result.output
 
     result = runner.invoke(main, ["projects", "--project-dir", str(tmp_path), "--json-output"], catch_exceptions=False)
-    assert json.loads(result.output)["projects"][0]["serverProject"] == "srv"
+    project_payload = json.loads(result.output)["projects"][0]
+    assert project_payload["serverProject"] == "srv"
+    assert project_payload["selected"] is True
 
     result = runner.invoke(main, ["project", "list", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 0
@@ -51,8 +96,8 @@ def test_projects_and_versions_commands(tmp_path):
     assert "No projects found" in result.output
 
     result = runner.invoke(main, ["versions", "--project-dir", str(tmp_path)], catch_exceptions=False)
-    assert result.exit_code == 2
-    assert "Missing option '--project'" in result.output
+    assert result.exit_code == 0
+    assert "No versions found" in result.output
 
     result = runner.invoke(
         main,
@@ -74,10 +119,14 @@ def test_projects_and_versions_commands(tmp_path):
         catch_exceptions=False,
     )
     assert result.exit_code == 0
-    assert "fppt/fdesign copy" in result.output
+    assert "uploadable files" in result.output
 
     result = runner.invoke(main, ["versions", "--project", "agent-talk", "--project-dir", str(tmp_path), "--json-output"], catch_exceptions=False)
     assert json.loads(result.output)["versions"][0]["entrypoint"] == "deck/index.html"
+
+    result = runner.invoke(main, ["versions", "use", "v1", "--project-dir", str(tmp_path)], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "selected" in result.output
 
     result = runner.invoke(main, ["version", "list", "--project", "agent-talk", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 0
@@ -91,6 +140,14 @@ def test_projects_and_versions_commands(tmp_path):
     assert result.exit_code == 1
     assert "already exists" in result.output
 
+    result = runner.invoke(main, ["projects", "use", "missing", "--project-dir", str(tmp_path)], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "not found" in result.output
+
+    result = runner.invoke(main, ["projects", "use", "agent-talk", "--project-dir", str(tmp_path)], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "selected" in result.output
+
     result = runner.invoke(main, ["versions", "create", "v1", "--project", "missing", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 1
     assert "not found" in result.output
@@ -99,15 +156,19 @@ def test_projects_and_versions_commands(tmp_path):
     assert result.exit_code == 1
     assert "not found" in result.output
 
+    result = runner.invoke(main, ["versions", "use", "missing", "--project", "agent-talk", "--project-dir", str(tmp_path)], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "not found" in result.output
+
 
 def test_enable_opencode(tmp_path):
     runner = CliRunner()
     result = runner.invoke(main, ["enable", "opencode", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 0
-    assert (tmp_path / ".opencode" / "skills" / "floop-review" / "SKILL.md").is_file()
+    assert (tmp_path / ".opencode" / "skills" / "floop" / "SKILL.md").is_file()
     content = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
-    assert ".floop/projects/<project>/versions/<version>/" in content
-    assert "deck YAML" in content
+    assert ".floop/<projectid>/<version>/" in content
+    assert "server comments" in content
 
 
 def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
@@ -139,7 +200,7 @@ def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
     def fake_upload(**kwargs):
         assert kwargs["project_key"] == "srv"
         assert kwargs["version_label"] == "v1"
-        return {"versionId": "server_v1", "shareUrl": "https://server/share", "previewUrl": "https://server/preview"}
+        return {"versionId": "server_v1", "previewUrl": "https://server/preview"}
 
     monkeypatch.setattr("floop.cli.upload_review", fake_upload)
     result = runner.invoke(
@@ -150,7 +211,9 @@ def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
     payload = json.loads(result.output)
     assert result.exit_code == 0
     assert payload["uploaded"] is True
-    assert payload["shareUrl"] == "https://server/share"
+    assert payload["previewUrl"] == "https://server/preview"
+    assert payload["shareUrl"] is None
+    assert (version.path / "floop.upload.json").is_file()
 
     result = runner.invoke(
         main,
@@ -159,6 +222,8 @@ def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
     )
     assert result.exit_code == 0
     assert "Review version uploaded" in result.output
+    assert "preview: https://server/preview" in result.output
+    assert "click Share" in result.output
 
     result = runner.invoke(
         main,
@@ -172,6 +237,7 @@ def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
 def test_review_set_comments_and_resolve(tmp_path, monkeypatch):
     ensure_workspace(tmp_path)
     create_project(tmp_path, "demo")
+    version = create_version(tmp_path, "demo", "v1")
     runner = CliRunner()
 
     monkeypatch.setattr("floop.cli.list_review_projects", lambda **kwargs: [{"id": "srv", "name": "Server Project", "status": "active"}])
@@ -234,10 +300,11 @@ def test_review_set_comments_and_resolve(tmp_path, monkeypatch):
     monkeypatch.setattr("floop.cli.get_review_comments", lambda **kwargs: [{"id": "c1", "status": "open", "body": "Fix title"}])
     result = runner.invoke(
         main,
-        ["comments", "--project", "demo", "--version-id", "v_server", "--project-dir", str(tmp_path), "--json-output"],
+        ["comments", "--project", "demo", "--version", "v1", "--version-id", "v_server", "--project-dir", str(tmp_path), "--json-output"],
         catch_exceptions=False,
     )
     assert json.loads(result.output)["comments"][0]["id"] == "c1"
+    assert (version.path / "floop.comments.json").is_file()
 
     result = runner.invoke(
         main,
@@ -253,6 +320,14 @@ def test_review_set_comments_and_resolve(tmp_path, monkeypatch):
         catch_exceptions=False,
     )
     assert "No comments found" in result.output
+
+    result = runner.invoke(
+        main,
+        ["comments", "--project", "demo", "--version", "missing", "--version-id", "v_server", "--project-dir", str(tmp_path), "--json-output"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output)["comments"] == []
 
     monkeypatch.setattr("floop.cli.get_review_comments", lambda **kwargs: (_ for _ in ()).throw(Exception("boom")))
     result = runner.invoke(
@@ -301,49 +376,137 @@ def test_comments_require_review_setup(tmp_path):
     assert result.exit_code == 1
     assert "review set --project demo" in result.output
 
+    empty_root = tmp_path / "empty"
+    empty_root.mkdir()
+    ensure_workspace(empty_root)
+    result = runner.invoke(main, ["comments", "--version-id", "v", "--project-dir", str(empty_root)], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "Pass --project" in result.output
 
-def test_review_help_and_prompt(tmp_path, monkeypatch):
+
+def test_review_help_and_missing_api_key_error(tmp_path, monkeypatch):
     ensure_workspace(tmp_path)
-    create_project(tmp_path, "demo")
+    create_project(tmp_path, "myblog2")
     runner = CliRunner()
     result = runner.invoke(main, ["review"], catch_exceptions=False)
-    assert "Configure review server" in result.output
+    assert "Configure server access" in result.output
 
-    monkeypatch.setattr("floop.cli.list_review_projects", lambda **kwargs: [{"id": "srv", "name": "Server", "status": "active"}])
+    called = False
+
+    def fake_projects(**kwargs):
+        nonlocal called
+        called = True
+        return []
+
+    monkeypatch.setattr("floop.cli.list_review_projects", fake_projects)
     result = runner.invoke(
         main,
-        ["review", "set", "--project", "demo", "--project-dir", str(tmp_path), "--server-url", "https://server"],
-        input="secret\n",
+        ["review", "set", "--project", "myblog2", "--project-dir", str(tmp_path), "--server-url", "http://localhost:3000"],
         catch_exceptions=False,
     )
-    assert "review settings saved" in result.output
+    assert result.exit_code == 1
+    assert called is False
+    assert "FLOOP_API_KEY is required" in result.output
+    assert "http://localhost:3000/dashboard" in result.output
+    assert "top-right user menu" in result.output
+    assert "API Keys" in result.output
+    assert ".floop/floop.env" in result.output
+    assert "--api-key <key>" in result.output
+    assert "FLOOP_API_KEY=<key>" in result.output
+    assert "floop API key" not in result.output
+
+
+def test_review_set_uses_env_api_key_and_confirms_server(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "demo")
+    save_review_env(tmp_path, "https://server", "saved-key")
+    runner = CliRunner()
+    seen = {}
+
+    def fake_projects(**kwargs):
+        seen.update(kwargs)
+        return [{"id": "srv", "name": "Server", "status": "active"}]
+
+    monkeypatch.setattr("floop.cli.list_review_projects", fake_projects)
+    result = runner.invoke(
+        main,
+        ["review", "set", "--project", "demo", "--project-dir", str(tmp_path), "--json-output"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert seen["api_key"] == "saved-key"
+    assert seen["server_url"] == "https://server"
+
+    other_root = tmp_path / "other"
+    other_root.mkdir()
+    ensure_workspace(other_root)
+    create_project(other_root, "demo")
+    result = runner.invoke(
+        main,
+        ["review", "set", "--project", "demo", "--project-dir", str(other_root), "--api-key", "key"],
+        input="n\nhttps://custom.example.com\n",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "https://custom.example.com" in result.output
+
+
+def test_review_set_default_saas_env_key_does_not_prompt_api_key(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "personal-blog")
+    save_review_env(tmp_path, "https://floop-server.vercel.app", "saved-key")
+    monkeypatch.setattr("floop.cli.list_review_projects", lambda **kwargs: [{"id": "srv", "name": "Server", "status": "active"}])
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        ["review", "set", "--project", "personal-blog", "--project-dir", str(tmp_path)],
+        input="\n",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "Use floop SaaS server" in result.output
+    assert "floop API key" not in result.output
+
+
+def test_review_set_json_uses_default_saas_without_prompt(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "demo")
+    monkeypatch.setattr("floop.cli.list_review_projects", lambda **kwargs: [{"id": "srv", "name": "Server", "status": "active"}])
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        ["review", "set", "--project", "demo", "--project-dir", str(tmp_path), "--api-key", "key", "--json-output"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output)["serverUrl"] == "https://floop-server.vercel.app"
 
 
 def test_upload_uses_per_project_server_binding(tmp_path, monkeypatch):
     ensure_workspace(tmp_path)
     create_project(tmp_path, "deck", server_project="srv_deck")
-    create_project(tmp_path, "prototype", server_project="srv_proto")
+    create_project(tmp_path, "site", server_project="srv_site")
     deck_version = create_version(tmp_path, "deck", "v1")
-    proto_version = create_version(tmp_path, "prototype", "v1")
+    site_version = create_version(tmp_path, "site", "v1")
     (deck_version.path / "index.html").write_text("<h1>deck</h1>", encoding="utf-8")
-    (proto_version.path / "index.html").write_text("<h1>prototype</h1>", encoding="utf-8")
+    (site_version.path / "index.html").write_text("<h1>site</h1>", encoding="utf-8")
     save_review_env(tmp_path, "https://server", "key")
     seen = []
 
     def fake_upload(**kwargs):
         seen.append(kwargs["project_key"])
-        return {"versionId": "server_v1", "shareUrl": "https://server/share", "previewUrl": "https://server/preview"}
+        return {"versionId": "server_v1", "previewUrl": "https://server/preview"}
 
     monkeypatch.setattr("floop.cli.upload_review", fake_upload)
     runner = CliRunner()
-    for project in ["deck", "prototype"]:
+    for project in ["deck", "site"]:
         result = runner.invoke(
             main,
             ["review", "upload", "--project", project, "--version", "v1", "--project-dir", str(tmp_path), "--json-output"],
             catch_exceptions=False,
         )
         assert result.exit_code == 0
-    assert seen == ["srv_deck", "srv_proto"]
+    assert seen == ["srv_deck", "srv_site"]
 
 
 def test_preview_command_starts_and_stops(tmp_path, monkeypatch):

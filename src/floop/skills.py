@@ -1,138 +1,133 @@
-"""Built-in floop-client review skill."""
+"""Built-in floop agent skill."""
 
 INSTRUCTION = """\
-This project uses **floop-client** for artifact review loops.
+This project uses **floop** to manage local project/version upload flows and
+server comments.
 
-floop-client owns local review projects and versions under:
+floop owns this local workspace shape:
 
 ```text
-.floop/projects/<project>/versions/<version>/
+.floop/
+├─ floop.env
+├─ projects.csv
+└─ <projectid>/
+   └─ <version>/
 ```
 
-It does not build fppt decks, fdesign prototypes, design tokens, components, or
-artifact internals. The artifact service decides what files belong in a version;
-floop-client only creates version containers, uploads version contents to
-floop-server, fetches comments, and resolves comments after fixes.
+Canonical version path: `.floop/<projectid>/<version>/`.
+
+floop does not build artifacts, validate design tokens, generate UI, or decide
+artifact internals. Other tools prepare the files. floop selects the local
+project/version, uploads the version directory, reads server comments, and
+updates comment status.
 
 Core commands:
 
 - `floop init`
+- `floop init --server-url <url> --api-key <key>`
 - `floop projects`
 - `floop projects create <project>`
+- `floop projects use <project>`
 - `floop versions --project <project>`
-- `floop versions create <version> --project <project> --artifact-type fppt|fdesign|custom --entrypoint index.html`
+- `floop versions create <version> --project <project> --artifact-type <type> --entrypoint index.html`
+- `floop versions use <version> --project <project>`
 - `floop review set --project <project>`
 - `floop review upload --project <project> --version <version> --json-output`
-- `floop comments --project <project> --version-id <server-version-id> --json-output`
+- `floop comments --project <project> --version <local-version> --version-id <server-version-id> --json-output`
 - `floop resolve <comment-id> --project <project> --version-id <server-version-id> --status resolved`
 - `floop preview`
 
-Always keep responsibility boundaries clear:
-
-- fppt owns deck YAML, themes, authored presentation UI, build/check.
-- fdesign owns prototype assets, tokens, UI build/check.
-- floop-client owns project/version containers, upload, comments, and resolve.
+Keep the boundary simple: floop owns local project/version state, upload,
+server comments, and resolve. File creation belongs to the tool or user that
+owns those files.
 """
 
 
 SKILLS = {
-    "review": {
-        "name": "floop-review",
-        "description": "Publish artifact versions to floop-server, collect comments, and route fixes back to the owning artifact skill.",
+    "floop": {
+        "name": "floop",
+        "description": "Manage floop project/version selection, uploads, server comments, and comment resolution.",
         "content": """\
-# floop Review SOP
+# floop
 
-Use this skill when the user asks to publish, review, collect feedback, inspect
-comments, resolve comments, or create local floop project/version containers.
+Use this skill when the user asks to create or select a floop project/version,
+upload version files, read server comments, or resolve comments.
 
-## Responsibility Split
+## Workspace
 
-- floop-client owns `.floop/projects/<project>/versions/<version>/`, upload,
-  comments, and resolve.
-- fppt owns `.fppt` deck generation and decides which build files to copy into a
-  floop version.
-- fdesign owns `.fdesign` prototype generation and decides which build files to
-  copy into a floop version.
-- Do not use floop-client to validate deck YAML, design tokens, prototype
-  components, or any artifact internals.
-
-## Local Version Container
-
-Create a local project and version:
-
-```bash
-floop init
-floop projects create <project>
-floop versions create <version> --project <project> --artifact-type fppt --entrypoint index.html
-```
-
-This creates:
+floop uses:
 
 ```text
-.floop/projects/<project>/versions/<version>/
+.floop/
+├─ floop.env
+├─ projects.csv
+└─ <projectid>/
+   └─ <version>/
 ```
 
-After that, the owning artifact skill must copy files into the version:
+Canonical version path: `.floop/<projectid>/<version>/`.
 
-- fppt example: copy `.fppt/projects/<p>/build/<deck>/` into the floop version.
-- fdesign example: copy the selected `.fdesign/projects/<p>/build/` output into
-  the floop version.
+- `.floop/floop.env` stores server URL and API key only.
+- `.floop/projects.csv` stores local projects, server project bindings, and
+  selected project/version state.
+- `.floop/<projectid>/<version>/` stores uploadable files plus floop metadata
+  such as `floop.version.json`, `floop.upload.json`, and
+  `floop.comments.json`.
 
-The version directory should contain a runnable entrypoint, usually `index.html`.
+## Commands
 
-## Review Setup
+Initialize and choose local state:
 
-Run:
+```bash
+floop init --server-url <url> --api-key <key>
+floop projects create <project>
+floop projects use <project>
+floop versions create <version> --project <project> --artifact-type <type> --entrypoint index.html
+floop versions use <version> --project <project>
+```
+
+Configure server access:
 
 ```bash
 floop review set --project <project>
 ```
 
-This configures `.floop/floop.env` with server URL/API key and binds the local
-project to the selected floop-server project in
-`.floop/projects/<project>/project.json`.
+Before asking for an API key, first confirm the floop server URL:
 
-`.floop/floop.env` must not contain a project key. Server project ids are
-per-local-project state, not global state. Do not manually edit or inspect API
-keys. If setup is missing, rerun `floop review set --project <project>` instead
-of grepping the CLI source.
+- Default floop SaaS: `https://floop-server.vercel.app`
+- Custom floop-server: ask the user for the full URL, for example
+  `http://localhost:3000`
 
-## Publish Loop
+After the server URL is known, tell the user exactly where to create a key:
+open `<server-url>/dashboard`, use the top-right user menu, choose `API Keys`,
+and create a key. Then run setup with `--server-url <url> --api-key <key>`.
 
-1. Ask the artifact owner to build and check the artifact first.
-2. Run `floop projects --json-output` and resolve the local floop project.
-3. Verify that the selected local project has the correct `serverProject`
-   binding. If it is missing or belongs to a different business project, run
-   `floop review set --project <project>` and select/create the matching
-   floop-server project before upload.
-4. Run `floop versions create <version> --project <project> --artifact-type <fppt|fdesign|custom>`.
-5. Let the artifact owner copy the right files into `.floop/projects/<project>/versions/<version>/`.
-6. Verify the version entrypoint exists.
-7. Run:
+`floop review set` is non-interactive for API keys. If no API key is already in
+`.floop/floop.env` or `FLOOP_API_KEY`, pass `--api-key <key>` only when the user
+has explicitly provided the key, or ask the user to put `FLOOP_API_KEY=<key>` in
+`.floop/floop.env` and rerun the command.
+
+Do not ask for a key generically before the server URL is chosen. Do not invent
+keys, inspect unrelated files for secrets, or leave a command waiting for hidden
+input.
+
+Upload a local version:
 
 ```bash
 floop review upload --project <project> --version <version> --json-output
 ```
 
-8. Parse the JSON. A publish is successful only if `shareUrl` exists.
-9. Show the `shareUrl` clearly to the user.
+Upload success requires `previewUrl`. The server no longer returns `shareUrl`
+from the CLI upload API. Show `previewUrl` to the user; the user can open the
+preview UI and click `Share` there when they want a share link.
 
-## Comments Loop
-
-Fetch comments:
+Read server comments:
 
 ```bash
-floop comments --project <project> --version-id <server-version-id> --json-output
+floop comments --project <project> --version <local-version> --version-id <server-version-id> --json-output
 ```
 
-Classify comments by artifact owner:
-
-- Deck content, slide layout, theme, presentation navigation -> fppt.
-- Prototype UI, tokens, components, responsive behavior -> fdesign.
-- Review link, upload, comment status, server/project/version issues -> floop-client.
-
-After the owning artifact skill fixes feedback and a new version is uploaded,
-resolve only the comments that were actually addressed:
+Resolve a comment after a newer uploaded version addresses it:
 
 ```bash
 floop resolve <comment-id> --project <project> --version-id <server-version-id> --status resolved
@@ -140,16 +135,25 @@ floop resolve <comment-id> --project <project> --version-id <server-version-id> 
 
 ## Rules
 
-- Do not copy files into a version unless you are acting as the owning artifact
-  skill or the user explicitly asks you to do so.
+- Do not create artifact files unless the user explicitly asks for that file
+  work in this task.
 - Do not upload an empty version directory.
-- Do not upload a local project until its `serverProject` binding has been
-  checked against the intended floop-server project.
-- Do not reuse `.floop/floop.env` as a project selector; it contains connection
-  settings only.
-- Do not claim upload success unless `shareUrl` is present.
-- Do not resolve comments before the fixed artifact version has been published.
-- Keep floop-client independent from fppt/fdesign internals.
+- Verify the version entrypoint exists before upload when possible.
+- Confirm floop SaaS vs custom floop-server before setup when server choice is
+  not already explicit.
+- After server choice, direct the user to `<server-url>/dashboard` -> top-right
+  user menu -> `API Keys` to create the API key.
+- Prefer `floop init --server-url <url> --api-key <key>` when starting a new
+  workspace and the user has already provided both values.
+- Do not run `floop review set` expecting it to wait for API key input; provide
+  a key via `--api-key`, environment, or `.floop/floop.env`.
+- Check the local project's server binding before upload.
+- Do not put project ids or selected project/version state in `.floop/floop.env`.
+- Do not inspect or print API keys.
+- Do not require `shareUrl` from CLI upload responses. Use `previewUrl` as the
+  success URL and tell the user to click `Share` in the preview UI.
+- Do not resolve comments before the addressed version has been uploaded.
+- Keep floop independent from artifact internals.
 """,
     }
 }

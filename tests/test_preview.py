@@ -13,7 +13,7 @@ def test_render_preview_index_lists_versions(tmp_path):
 
     html = render_preview_index(tmp_path)
     assert "Demo Project" in html
-    assert "/projects/demo/versions/v1/deck/index.html" in html
+    assert "/demo/v1/deck/index.html" in html
     assert "floop-client" in html
 
 

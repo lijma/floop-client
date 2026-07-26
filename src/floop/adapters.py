@@ -7,12 +7,16 @@ configuration format and directory structure.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 from typing import Protocol
 
 import click
 
 from floop.skills import INSTRUCTION, SKILLS
+
+
+LEGACY_SKILL_NAMES = ("floop-feedback", "floop-prototype", "floop-review")
 
 
 class AgentAdapter(Protocol):
@@ -42,7 +46,7 @@ class CopilotAdapter:
         instr_path = instr_dir / "floop.instructions.md"
         instr_path.write_text(
             "---\n"
-            "description: 'This project uses floop-client for artifact review projects, versions, uploads, and comments.'\n"
+            "description: 'This project uses floop for projects, versions, uploads, and server comments.'\n"
             "applyTo: '**'\n"
             "---\n\n"
             + INSTRUCTION,
@@ -52,6 +56,7 @@ class CopilotAdapter:
 
         # Write skill files
         skills_dir = project_dir / ".github" / "skills"
+        _remove_legacy_skill_dirs(skills_dir)
 
         for skill in SKILLS.values():
             skill_dir = skills_dir / skill["name"]
@@ -85,12 +90,13 @@ class CursorAdapter:
         created: list[Path] = []
         rules_dir = project_dir / ".cursor" / "rules"
         rules_dir.mkdir(parents=True, exist_ok=True)
+        _remove_legacy_skill_files(rules_dir, ".mdc")
 
         # Write always-on instruction rule
         instr_path = rules_dir / "floop.mdc"
         instr_path.write_text(
             '---\n'
-            'description: "floop-client review workflow — always-on context"\n'
+            'description: "floop project/version upload workflow — always-on context"\n'
             'globs: \n'
             'alwaysApply: true\n'
             '---\n\n'
@@ -134,6 +140,7 @@ class ClaudeAdapter:
 
         # Write individual skill files
         skills_dir = project_dir / ".claude" / "skills"
+        _remove_legacy_skill_dirs(skills_dir)
         for skill in SKILLS.values():
             skill_dir = skills_dir / skill["name"]
             skill_dir.mkdir(parents=True, exist_ok=True)
@@ -179,7 +186,7 @@ class ClaudeAdapter:
 
     @staticmethod
     def _render_claude_md() -> str:
-        lines = ["<!-- floop:skills -->", "## floop Skills\n"]
+        lines = ["<!-- floop:skills -->", "## floop Skill\n"]
         for skill in SKILLS.values():
             lines.append(f'- **{skill["name"]}**: {skill["description"]}')
             lines.append(
@@ -206,7 +213,7 @@ class TraeAdapter:
 
     @staticmethod
     def _render() -> str:
-        lines = ["# floop Workflow Rules\n", INSTRUCTION, "\n## floop Skills\n"]
+        lines = ["# floop Workflow Rules\n", INSTRUCTION, "\n## floop Skill\n"]
         for skill in SKILLS.values():
             lines.append(f'### {skill["name"]}\n')
             lines.append(skill["content"])
@@ -230,6 +237,7 @@ class _AgentsMdAdapter:
 
         if self._skills_subdir:
             skills_dir = project_dir / f".{self._skills_subdir}" / "skills"
+            _remove_legacy_skill_dirs(skills_dir)
             for skill in SKILLS.values():
                 skill_dir = skills_dir / skill["name"]
                 skill_dir.mkdir(parents=True, exist_ok=True)
@@ -278,7 +286,7 @@ class _AgentsMdAdapter:
                 lines.append(f'- **{skill["name"]}**: {skill["description"]}')
                 lines.append(
                     f'  - See `.{self._skills_subdir}/skills/'
-                    f'{skill["name"]}/SKILL.md` for full workflow'
+                    f'{skill["name"]}/SKILL.md` for full rules'
                 )
         lines.append("\n<!-- /floop:skills -->")
         return "\n".join(lines) + "\n"
@@ -317,3 +325,17 @@ ADAPTERS: dict[str, type[AgentAdapter]] = {
 }
 
 SUPPORTED_AGENTS = list(ADAPTERS.keys())
+
+
+def _remove_legacy_skill_dirs(skills_dir: Path) -> None:
+    for name in LEGACY_SKILL_NAMES:
+        path = skills_dir / name
+        if path.exists():
+            shutil.rmtree(path)
+
+
+def _remove_legacy_skill_files(rules_dir: Path, suffix: str) -> None:
+    for name in LEGACY_SKILL_NAMES:
+        path = rules_dir / f"{name}{suffix}"
+        if path.exists():
+            path.unlink()

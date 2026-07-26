@@ -49,7 +49,7 @@ def render_preview_index(workspace_root: Path) -> str:
     for project in projects:
         rows.append(f'<div class="section">{html.escape(project.title)}</div>')
         for version in list_versions(workspace_root, project.name):
-            src = _version_src(project.name, version)
+            src = _version_src(workspace_root, version)
             if not first_src:
                 first_src = src
             rows.append(
@@ -89,6 +89,7 @@ if(items[0]) select(items[0]);
 </html>"""
 
 
-def _version_src(project_name: str, version: LocalVersion) -> str:
+def _version_src(workspace_root: Path, version: LocalVersion) -> str:
     entrypoint = version.entrypoint.lstrip("/")
-    return f"/projects/{project_name}/versions/{version.version}/{entrypoint}"
+    relative = version.path.relative_to(workspace_root / ".floop").as_posix()
+    return f"/{relative}/{entrypoint}"

@@ -12,9 +12,10 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
+from floop.project import RESERVED_VERSION_FILES
+
 
 DEFAULT_SERVER_URL = "https://floop-server.vercel.app"
-CONFIG_KEY = "review"
 ENV_FILE_NAME = "floop.env"
 API_KEY_PLACEHOLDER = "flp_..."
 
@@ -35,7 +36,7 @@ def normalize_server_url(server_url: str) -> str:
 
 
 def load_floop_config(project_dir: Path) -> dict:
-    """Load .floop/config.json, returning an empty mapping if absent."""
+    """Return legacy config data when present."""
     config_path = project_dir / ".floop" / "config.json"
     if not config_path.exists():
         return {}
@@ -46,18 +47,8 @@ def load_floop_config(project_dir: Path) -> dict:
 
 
 def save_review_config(project_dir: Path, server_url: str) -> Path:
-    """Persist non-secret review settings in .floop/config.json."""
-    floop_dir = project_dir / ".floop"
-    if not floop_dir.exists():
-        raise ReviewError(".floop/ not found. Run 'floop init' first.")
-
-    config = load_floop_config(project_dir)
-    config[CONFIG_KEY] = {
-        "server_url": normalize_server_url(server_url),
-    }
-    config_path = floop_dir / "config.json"
-    config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    return config_path
+    """Deprecated: persist review settings in .floop/floop.env instead."""
+    raise ReviewError("Review settings are stored in .floop/floop.env. Run 'floop review set'.")
 
 
 def load_floop_env(project_dir: Path) -> dict[str, str]:
@@ -102,19 +93,8 @@ def is_review_placeholder(value: str) -> bool:
 
 
 def ensure_review_env_gitignored(project_dir: Path) -> None:
-    """Ensure .floop/floop.env is ignored by git because it stores secrets."""
-    floop_dir = project_dir / ".floop"
-    gitignore_path = floop_dir / ".gitignore"
-    ignore_line = f"/{ENV_FILE_NAME}"
-    if gitignore_path.exists():
-        content = gitignore_path.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        if ignore_line in lines or ENV_FILE_NAME in lines:
-            return
-        suffix = "" if content.endswith("\n") or not content else "\n"
-        gitignore_path.write_text(f"{content}{suffix}{ignore_line}\n", encoding="utf-8")
-        return
-    gitignore_path.write_text(f"# Local floop secrets\n{ignore_line}\n", encoding="utf-8")
+    """Deprecated no-op kept for compatibility."""
+    return
 
 
 def save_review_env(project_dir: Path, server_url: str, api_key: str) -> Path:
@@ -130,12 +110,11 @@ def save_review_env(project_dir: Path, server_url: str, api_key: str) -> Path:
 
     env_path = floop_dir / ENV_FILE_NAME
     env_path.write_text(
-        "# floop review settings. Keep this file private.\n"
+        "# floop settings. Keep this file private.\n"
         f"FLOOP_SERVER_URL={normalized_server}\n"
         f"FLOOP_API_KEY={clean_api_key}\n",
         encoding="utf-8",
     )
-    ensure_review_env_gitignored(project_dir)
     return env_path
 
 
@@ -161,21 +140,20 @@ def write_review_env_template(
 
     env_path = floop_dir / ENV_FILE_NAME
     env_path.write_text(
-        "# floop review settings. Keep this file private.\n"
+        "# floop settings. Keep this file private.\n"
         "# Fill FLOOP_API_KEY before running floop review.\n"
-        "# floop-server project ids are stored per local project in .floop/projects/<project>/project.json.\n"
+        "# Project selection and server project ids are stored in .floop/projects.csv.\n"
         f"FLOOP_SERVER_URL={normalize_server_url(selected_server)}\n"
         f"FLOOP_API_KEY={selected_api_key}\n",
         encoding="utf-8",
     )
-    ensure_review_env_gitignored(project_dir)
     return env_path
 
 
 def get_review_config(project_dir: Path) -> str | None:
     """Return configured server URL, if present."""
     config = load_floop_config(project_dir)
-    review_config = config.get(CONFIG_KEY) if isinstance(config, dict) else None
+    review_config = config.get("review") if isinstance(config, dict) else None
     if not isinstance(review_config, dict):
         return None
     server_url = review_config.get("server_url")
@@ -199,7 +177,7 @@ def create_review_archive(source_dir: Path) -> bytes:
         raise ReviewError(f"Review source not found: {source_dir}")
 
     files = [path for path in sorted(source_dir.rglob("*")) if path.is_file()]
-    files = [path for path in files if path.name not in {".DS_Store"}]
+    files = [path for path in files if path.name not in {".DS_Store"} and path.name not in RESERVED_VERSION_FILES]
     if not files:
         raise ReviewError("Review source is empty; generate preview artifacts first.")
 
@@ -426,8 +404,8 @@ def upload_review(
 
     data["previewUrl"] = absolute_server_url(normalized_server, data.get("previewUrl"))
     data["shareUrl"] = absolute_server_url(normalized_server, data.get("shareUrl"))
-    if not data.get("shareUrl"):
-        raise ReviewError("Upload succeeded but server did not return a shareUrl.")
+    if not data.get("previewUrl"):
+        raise ReviewError("Upload succeeded but server did not return a previewUrl.")
     return data
 
 
