@@ -1,70 +1,159 @@
-# floop-client
+# floop
 
-**floop-client is the CLI for project/version uploads and server comments.**
+**floop is an agent skill and CLI for uploading local project versions to
+floop-server and reading server comments.**
 
 [![PyPI version](https://img.shields.io/pypi/v/floop?style=for-the-badge)](https://pypi.org/project/floop/)
 [![Python](https://img.shields.io/pypi/pyversions/floop?style=for-the-badge)](https://pypi.org/project/floop/)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen?style=for-the-badge)](#)
 
-floop-client is intentionally small. It helps agents and users choose the right
-local project/version, upload the right files to floop-server, read server
-comments, and resolve comments after a newer version addresses them.
-
-It does not build artifacts, validate design tokens, generate UI, or decide
-which files belong to another tool. The tool or user that owns the files places
-them in a floop version directory; floop handles the upload and comment loop.
-
-## Core Flow
+floop gives agents a small, repeatable workflow:
 
 ```text
-Create/select project -> Create/select version -> Add files -> Upload -> Read comments -> Resolve comments
+Select server -> Create/select project -> Create/select version -> Upload files -> Read comments -> Resolve comments
 ```
 
-## Installation
+It does not build files, validate artifact internals, generate UI, or decide
+which files belong in a version. Other tools or users create the files. floop
+stores local project/version state, uploads version directories, caches server
+comments, and updates comment status.
+
+## Quick Start for Agents
+
+Use this flow when a user asks to publish with floop:
+
+1. Confirm which floop server to use.
+   - SaaS: `https://floop-server.vercel.app`
+   - Custom/self-hosted: ask for the full server URL, for example `http://localhost:3000`
+2. After the server URL is known, tell the user where to create an API key:
+   `<server-url>/dashboard` -> top-right user menu -> `API Keys`.
+3. Initialize floop with the server URL and key:
+
+```bash
+floop init --server-url <server-url> --api-key <key>
+```
+
+4. Create or select a local project:
+
+```bash
+floop projects create <project>
+floop projects use <project>
+```
+
+5. Create or select a version:
+
+```bash
+floop versions create <version> --project <project> --artifact-type <type> --entrypoint index.html
+floop versions use <version> --project <project>
+```
+
+6. Put uploadable files in `.floop/<project>/<version>/`.
+7. Upload:
+
+```bash
+floop review upload --project <project> --version <version> --json-output
+```
+
+8. Give the user `previewUrl`. The CLI upload API does not require or return a
+   `shareUrl`; users can open the preview UI and click `Share`.
+9. Read comments when requested:
+
+```bash
+floop comments --project <project> --version <version> --version-id <server-version-id> --json-output
+```
+
+10. Resolve only comments that were addressed by a newer uploaded version:
+
+```bash
+floop resolve <comment-id> --project <project> --version-id <server-version-id> --status resolved
+```
+
+Agent rules:
+
+- Do not invent API keys or search unrelated files for secrets.
+- Do not leave commands waiting for hidden API key input.
+- Do not treat missing `shareUrl` as an upload failure.
+- Do not modify artifact files unless the user asked for that work.
+
+## Install
 
 ```bash
 pip install floop
-```
-
-Verify:
-
-```bash
 floop --version
 ```
 
-## Quick Start
+## Enable the Agent Skill
+
+Install the `floop` skill into the agent platform used by the current project:
 
 ```bash
-# 1. Initialize workspace
+floop enable copilot
+floop enable cursor
+floop enable claude
+floop enable trae
+floop enable qwen-code
+floop enable opencode
+floop enable openclaw
+```
+
+The installed skill is named `floop`.
+
+## Quick Start for Humans
+
+```bash
 cd your-project
-floop init
 
-# 2. Install the floop skill into your AI agent
-floop enable copilot     # or: cursor, claude, trae, qwen-code, opencode, openclaw
+# Initialize workspace and server settings.
+floop init --server-url http://localhost:3000 --api-key <key>
 
-# 3. Create and select a local project
+# Create/select local state.
 floop projects create my-review
 floop projects use my-review
-
-# 4. Create and select a version
 floop versions create v1 --project my-review --artifact-type custom --entrypoint index.html
 floop versions use v1 --project my-review
 
-# 5. Put uploadable files in .floop/my-review/v1/
-
-# 6. Configure server access and upload
-floop review set --project my-review
+# Put uploadable files in .floop/my-review/v1/, then upload.
 floop review upload --project my-review --version v1 --json-output
 
-# 7. Read server comments and cache them locally
+# Read server comments.
 floop comments --project my-review --version v1 --version-id <server-version-id> --json-output
-
-# 8. Resolve addressed comments after a newer version has been uploaded
-floop resolve <comment-id> --project my-review --version-id <server-version-id> --status resolved
 ```
 
-## Workspace
+## Server Setup
+
+`floop init` accepts server settings:
+
+```bash
+floop init --server-url <server-url> --api-key <key>
+```
+
+If the API key is not available yet:
+
+1. Open `<server-url>/dashboard`.
+2. Use the top-right user menu.
+3. Choose `API Keys`.
+4. Create a key.
+5. Rerun `floop init --server-url <server-url> --api-key <key>`.
+
+You can also set `FLOOP_API_KEY` in the environment or in `.floop/floop.env`.
+
+## Upload Contract
+
+The upload API succeeds when it returns `previewUrl`.
+
+```json
+{
+  "uploaded": true,
+  "previewUrl": "https://...",
+  "shareUrl": null
+}
+```
+
+`shareUrl` is not part of the CLI upload contract. Open the preview UI and use
+the `Share` button when a share link is needed.
+
+## Workspace Layout
 
 ```text
 .floop/
@@ -78,12 +167,11 @@ floop resolve <comment-id> --project my-review --version-id <server-version-id> 
       └─ ...uploadable files...
 ```
 
-`.floop/floop.env` contains secrets. floop-client warns through docs and command
-copy, but it does not create or edit `.floop/.gitignore`; ignore policy belongs
-to the host repository.
+`.floop/floop.env` contains secrets. floop does not create or edit
+`.floop/.gitignore`; ignore policy belongs to the host repository.
 
 Legacy workspaces under `.floop/projects/<project>/versions/<version>/` are
-readable for compatibility. floop-client does not move or delete legacy files
+readable for compatibility. floop does not move or delete legacy files
 automatically.
 
 ## Commands
@@ -91,7 +179,7 @@ automatically.
 ### Workspace
 
 ```bash
-floop init
+floop init --server-url <server-url> --api-key <key>
 floop preview
 ```
 
@@ -117,7 +205,7 @@ the selected values.
 ### Server
 
 ```bash
-floop review set --project <project>
+floop review set --project <project> --server-url <server-url> --api-key <key>
 floop review upload --project <project> --version <version> --json-output
 floop comments --project <project> --version <local-version> --version-id <server-version-id> --json-output
 floop resolve <comment-id> --project <project> --version-id <server-version-id> --status resolved
@@ -125,7 +213,7 @@ floop resolve <comment-id> --project <project> --version-id <server-version-id> 
 
 ## Responsibility Boundary
 
-| floop-client owns | Other tools or users own |
+| floop owns | Other tools or users own |
 |---|---|
 | `.floop/` workspace | Source files |
 | `projects.csv` project/version selection | File generation |
@@ -146,7 +234,7 @@ floop resolve <comment-id> --project <project> --version-id <server-version-id> 
 | OpenCode | `floop enable opencode` |
 | OpenClaw | `floop enable openclaw` |
 
-## For Contributors
+## Development
 
 Run the full test gate:
 
