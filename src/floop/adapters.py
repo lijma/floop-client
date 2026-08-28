@@ -314,6 +314,55 @@ class OpenClawAdapter(_AgentsMdAdapter):
 # Registry
 # ---------------------------------------------------------------------------
 
+class _SkillDirectoryAdapter:
+    """Base adapter for platforms that discover Agent Skills directories."""
+
+    name: str
+    _skills_subdir: str
+
+    def install(self, project_dir: Path) -> list[Path]:
+        skills_dir = project_dir / self._skills_subdir
+        _remove_legacy_skill_dirs(skills_dir)
+        created: list[Path] = []
+        for skill in SKILLS.values():
+            skill_dir = skills_dir / skill["name"]
+            skill_dir.mkdir(parents=True, exist_ok=True)
+            path = skill_dir / "SKILL.md"
+            path.write_text(self._render(skill), encoding="utf-8")
+            created.append(path)
+        return created
+
+    @staticmethod
+    def _render(skill: dict) -> str:
+        return (
+            f'---\n'
+            f'name: {skill["name"]}\n'
+            f'description: "{skill["description"]}"\n'
+            f'---\n\n'
+            f'{skill["content"]}'
+        )
+
+
+class CodexAdapter(_SkillDirectoryAdapter):
+    """Codex — project-level skills under .codex/skills/."""
+
+    name = "codex"
+    _skills_subdir = ".codex/skills"
+
+
+class PiAdapter(_SkillDirectoryAdapter):
+    """Pi coding agent — project-level skills under .pi/skills/."""
+
+    name = "pi"
+    _skills_subdir = ".pi/skills"
+
+
+class GenericAgentAdapter(_SkillDirectoryAdapter):
+    """Agent Skills-compatible harnesses — project skills under .agents/skills/."""
+
+    name = "agent"
+    _skills_subdir = ".agents/skills"
+
 ADAPTERS: dict[str, type[AgentAdapter]] = {
     "copilot": CopilotAdapter,
     "cursor": CursorAdapter,
@@ -322,6 +371,9 @@ ADAPTERS: dict[str, type[AgentAdapter]] = {
     "qwen-code": QwenCodeAdapter,
     "opencode": OpenCodeAdapter,
     "openclaw": OpenClawAdapter,
+    "codex": CodexAdapter,
+    "pi": PiAdapter,
+    "agent": GenericAgentAdapter,
 }
 
 SUPPORTED_AGENTS = list(ADAPTERS.keys())

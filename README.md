@@ -95,6 +95,9 @@ floop enable trae
 floop enable qwen-code
 floop enable opencode
 floop enable openclaw
+floop enable codex
+floop enable pi
+floop enable agent
 ```
 
 The installed skill is named `floop`.
@@ -233,6 +236,9 @@ floop resolve <comment-id> --project <project> --version-id <server-version-id> 
 | Qwen Code | `floop enable qwen-code` |
 | OpenCode | `floop enable opencode` |
 | OpenClaw | `floop enable openclaw` |
+| Codex | `floop enable codex` |
+| Pi | `floop enable pi` |
+| Agent Skills-compatible agent | `floop enable agent` |
 
 ## Development
 

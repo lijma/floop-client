@@ -40,6 +40,9 @@ def test_install_removes_legacy_floop_skill_names(tmp_path):
         tmp_path / ".claude" / "skills",
         tmp_path / ".opencode" / "skills",
         tmp_path / ".openclaw" / "skills",
+        tmp_path / ".codex" / "skills",
+        tmp_path / ".pi" / "skills",
+        tmp_path / ".agents" / "skills",
     ]:
         for name in legacy_names:
             (base / name).mkdir(parents=True)
@@ -56,13 +59,34 @@ def test_install_removes_legacy_floop_skill_names(tmp_path):
     assert (tmp_path / ".claude" / "skills" / "floop").is_dir()
     assert (tmp_path / ".opencode" / "skills" / "floop").is_dir()
     assert (tmp_path / ".openclaw" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".codex" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".pi" / "skills" / "floop").is_dir()
+    assert (tmp_path / ".agents" / "skills" / "floop").is_dir()
     assert (tmp_path / ".cursor" / "rules" / "floop.mdc").is_file()
     for name in legacy_names:
         assert not (tmp_path / ".github" / "skills" / name).exists()
         assert not (tmp_path / ".claude" / "skills" / name).exists()
         assert not (tmp_path / ".opencode" / "skills" / name).exists()
         assert not (tmp_path / ".openclaw" / "skills" / name).exists()
+        assert not (tmp_path / ".codex" / "skills" / name).exists()
+        assert not (tmp_path / ".pi" / "skills" / name).exists()
+        assert not (tmp_path / ".agents" / "skills" / name).exists()
         assert not (rules / f"{name}.mdc").exists()
+
+
+def test_agent_skill_directory_adapters_use_platform_paths(tmp_path):
+    expected_paths = {
+        "codex": ".codex/skills/floop/SKILL.md",
+        "pi": ".pi/skills/floop/SKILL.md",
+        "agent": ".agents/skills/floop/SKILL.md",
+    }
+    for agent, relative_path in expected_paths.items():
+        created = ADAPTERS[agent]().install(tmp_path / agent)
+        skill_path = tmp_path / agent / relative_path
+        assert created == [skill_path]
+        content = skill_path.read_text(encoding="utf-8")
+        assert content.startswith("---\nname: floop\n")
+        assert "description:" in content
 
 
 def test_agents_md_section_is_replaced(tmp_path):

@@ -171,6 +171,26 @@ def test_enable_opencode(tmp_path):
     assert "server comments" in content
 
 
+def test_enable_codex_pi_and_generic_agent(tmp_path):
+    runner = CliRunner()
+    expected_paths = {
+        "codex": ".codex/skills/floop/SKILL.md",
+        "pi": ".pi/skills/floop/SKILL.md",
+        "agent": ".agents/skills/floop/SKILL.md",
+    }
+    for agent, relative_path in expected_paths.items():
+        project_dir = tmp_path / agent
+        project_dir.mkdir()
+        result = runner.invoke(
+            main,
+            ["enable", agent, "--project-dir", str(project_dir)],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0
+        assert f"installed for {agent}" in result.output
+        assert (project_dir / relative_path).is_file()
+
+
 def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
     ensure_workspace(tmp_path)
     create_project(tmp_path, "demo")
