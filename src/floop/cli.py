@@ -283,7 +283,7 @@ def review(ctx: click.Context):
 @click.option("--server-url", default=None, help="floop-server base URL. Defaults to existing env or confirmed floop SaaS.")
 @click.option("--api-key", default=None, help="floop API key. Defaults to FLOOP_API_KEY.")
 @click.option("--server-project", default=None, help="Use an existing floop-server project id/key.")
-@click.option("--project-name", default=None, help="Create/select server project by name when needed.")
+@click.option("--project-name", default=None, help="Select an active server project by exact name, or create it if absent.")
 @click.option("--json-output", is_flag=True, default=False, help="Output structured JSON.")
 @click.option("--timeout", type=int, default=60, help="HTTP timeout in seconds.")
 def review_set_cmd(
@@ -318,13 +318,25 @@ def review_set_cmd(
         selected = None
         if server_project:
             selected = next((item for item in projects_data if item.get("id") == server_project), {"id": server_project, "name": server_project})
+        elif project_name is not None:
+            clean_project_name = project_name.strip()
+            if not clean_project_name:
+                raise ReviewError("Project name cannot be empty.")
+            selected = next((item for item in active_projects if item.get("name") == clean_project_name), None)
+            if selected is None:
+                selected = create_review_project(
+                    server_url=resolved_server,
+                    api_key=resolved_api_key,
+                    name=clean_project_name,
+                    timeout=timeout,
+                )
         elif len(active_projects) == 1:
             selected = active_projects[0]
         elif not active_projects:
             selected = create_review_project(
                 server_url=resolved_server,
                 api_key=resolved_api_key,
-                name=project_name or root.name or "Floop Project",
+                name=root.name or "Floop Project",
                 timeout=timeout,
             )
         else:

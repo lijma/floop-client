@@ -384,6 +384,86 @@ def test_review_set_comments_and_resolve(tmp_path, monkeypatch):
     assert "boom" in result.output
 
 
+def test_review_set_project_name_overrides_automatic_project_selection(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "demo")
+    runner = CliRunner()
+    created_names = []
+
+    monkeypatch.setattr(
+        "floop.cli.list_review_projects",
+        lambda **kwargs: [{"id": "existing", "name": "Existing", "status": "active"}],
+    )
+
+    def fake_create(**kwargs):
+        created_names.append(kwargs["name"])
+        return {"id": "created", "name": kwargs["name"], "status": "active"}
+
+    monkeypatch.setattr("floop.cli.create_review_project", fake_create)
+    result = runner.invoke(
+        main,
+        [
+            "review",
+            "set",
+            "--project",
+            "demo",
+            "--project-dir",
+            str(tmp_path),
+            "--api-key",
+            "key",
+            "--server-url",
+            "https://server",
+            "--project-name",
+            "New Project",
+            "--json-output",
+        ],
+        catch_exceptions=False,
+    )
+
+    payload = json.loads(result.output)
+    assert payload["serverProject"] == "created"
+    assert payload["projectName"] == "New Project"
+    assert created_names == ["New Project"]
+
+
+def test_review_set_project_name_reuses_matching_active_project(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    runner = CliRunner()
+    monkeypatch.setattr(
+        "floop.cli.list_review_projects",
+        lambda **kwargs: [
+            {"id": "one", "name": "One", "status": "active"},
+            {"id": "target", "name": "Target", "status": "active"},
+        ],
+    )
+
+    def fail_create(**kwargs):
+        raise AssertionError("a matching server project should be reused")
+
+    monkeypatch.setattr("floop.cli.create_review_project", fail_create)
+    result = runner.invoke(
+        main,
+        [
+            "review",
+            "set",
+            "--project-dir",
+            str(tmp_path),
+            "--api-key",
+            "key",
+            "--server-url",
+            "https://server",
+            "--project-name",
+            "Target",
+            "--json-output",
+        ],
+        catch_exceptions=False,
+    )
+
+    payload = json.loads(result.output)
+    assert payload["serverProject"] == "target"
+    assert payload["projectName"] == "Target"
+
+
 def test_comments_require_review_setup(tmp_path):
     ensure_workspace(tmp_path)
     create_project(tmp_path, "demo")
