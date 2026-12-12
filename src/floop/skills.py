@@ -67,7 +67,7 @@ floop uses:
 
 Canonical version path: `.floop/<projectid>/<version>/`.
 
-- `.floop/floop.env` stores server URL and API key only.
+- `.floop/floop.env` stores the server URL and an optional legacy API key.
 - `.floop/projects.csv` stores local projects, server project bindings, and
   selected project/version state.
 - `.floop/<projectid>/<version>/` stores uploadable files plus floop metadata
@@ -92,24 +92,14 @@ Configure server access:
 floop review set --project <project>
 ```
 
-Before asking for an API key, first confirm the floop server URL:
+Use the configured server URL or the default Floop SaaS server
+(`https://floop-server.vercel.app`). For a custom server, use its full URL.
 
-- Default floop SaaS: `https://floop-server.vercel.app`
-- Custom floop-server: ask the user for the full URL, for example
-  `http://localhost:3000`
-
-After the server URL is known, tell the user exactly where to create a key:
-open `<server-url>/dashboard`, use the top-right user menu, choose `API Keys`,
-and create a key. Then run setup with `--server-url <url> --api-key <key>`.
-
-`floop review set` is non-interactive for API keys. If no API key is already in
-`.floop/floop.env` or `FLOOP_API_KEY`, pass `--api-key <key>` only when the user
-has explicitly provided the key, or ask the user to put `FLOOP_API_KEY=<key>` in
-`.floop/floop.env` and rerun the command.
-
-Do not ask for a key generically before the server URL is chosen. Do not invent
-keys, inspect unrelated files for secrets, or leave a command waiting for hidden
-input.
+When a command requires authorization, run `floop login --server-url <url>` in a
+terminal where you can read its output while it waits. Give the user the link
+and confirmation code right away. The user signs in and approves access to the
+account's projects, versions, and content. Wait for login to succeed, then retry
+the command. `floop review set` binds the local project to its publish target.
 
 Upload a local version:
 
@@ -141,12 +131,8 @@ floop resolve <comment-id> --project <project> --version-id <server-version-id> 
 - Verify the version entrypoint exists before upload when possible.
 - Confirm floop SaaS vs custom floop-server before setup when server choice is
   not already explicit.
-- After server choice, direct the user to `<server-url>/dashboard` -> top-right
-  user menu -> `API Keys` to create the API key.
-- Prefer `floop init --server-url <url> --api-key <key>` when starting a new
-  workspace and the user has already provided both values.
-- Do not run `floop review set` expecting it to wait for API key input; provide
-  a key via `--api-key`, environment, or `.floop/floop.env`.
+- Use explicit API keys for CI or a legacy server when the user has already
+  configured them. SaaS user sessions use `floop login`.
 - Check the local project's server binding before upload.
 - Do not put project ids or selected project/version state in `.floop/floop.env`.
 - Do not inspect or print API keys.

@@ -10,10 +10,12 @@ def test_render_preview_index_lists_versions(tmp_path):
     version = create_version(tmp_path, "demo", "v1", artifact_type="fppt", entrypoint="deck/index.html")
     (version.path / "deck").mkdir()
     (version.path / "deck" / "index.html").write_text("<h1>deck</h1>", encoding="utf-8")
+    create_version(tmp_path, "demo", "v2")
 
     html = render_preview_index(tmp_path)
     assert "Demo Project" in html
     assert "/demo/v1/deck/index.html" in html
+    assert "/demo/v2/index.html" in html
     assert "floop-client" in html
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 
 from floop import __version__
+from floop.auth import CredentialStoreError, authorize, get_access_token
 from floop.adapters import ADAPTERS, SUPPORTED_AGENTS
 from floop.project import (
     FloopProjectError,
@@ -38,6 +39,7 @@ from floop.review import (
     list_review_versions,
     normalize_server_url,
     save_review_env,
+    save_review_server,
     update_comment_status,
     upload_review,
     write_review_env_template,
@@ -51,6 +53,23 @@ PROJECT_DIR_HELP = "Workspace root directory. Defaults to the current directory;
 @click.version_option(__version__, prog_name="floop")
 def main():
     """floop-client — project/version upload and comment loop."""
+
+
+@main.command()
+@click.option("--server-url", default=None, help="Floop Server URL. Defaults to the workspace server or Floop SaaS.")
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
+def login(server_url: str | None, project_dir: Path):
+    """Authorize this CLI in your browser."""
+    def show_request(url: str, user_code: str):
+        click.echo(f"Open {url} and sign in to Floop.")
+        click.echo(f"Confirm the code in your browser: {user_code}")
+
+    try:
+        resolved_server = normalize_server_url(server_url or get_review_env(project_dir)[0] or DEFAULT_SERVER_URL)
+        authorize(resolved_server, show_request)
+    except ReviewError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Authorized Floop CLI for {resolved_server}.")
 
 
 @main.command()
@@ -296,22 +315,17 @@ def review_set_cmd(
     json_output: bool,
     timeout: int,
 ):
-    """Configure floop-server URL, API key, and default server project."""
+    """Bind a local project to a Floop Server project."""
     root = project_dir.resolve()
     try:
         ensure_workspace(root)
         env_server, env_api_key = get_review_env(root)
         resolved_server = _resolve_review_set_server(server_url, env_server, json_output=json_output)
-        resolved_api_key = api_key or env_api_key or os.environ.get("FLOOP_API_KEY")
+        resolved_api_key = _review_credential(resolved_server, env_server, env_api_key, api_key)
         if not resolved_api_key:
-            env_path = write_review_env_template(root, server_url=resolved_server)
             raise ReviewError(
-                "FLOOP_API_KEY is required after choosing a floop server. "
-                f"Open {resolved_server}/dashboard, use the top-right user menu, "
-                "choose 'API Keys', and create a key. "
-                f"Set it in {env_path.relative_to(root)}, pass --api-key <key>, "
-                "or run with FLOOP_API_KEY=<key> in the environment. "
-                f"Then retry: floop review set --project {project or '<project>'} --server-url {resolved_server}"
+                f"Run 'floop login --server-url {resolved_server}', then retry project setup. "
+                "For CI or legacy servers, supply --api-key or FLOOP_API_KEY."
             )
         projects_data = list_review_projects(server_url=resolved_server, api_key=resolved_api_key, timeout=timeout)
         active_projects = [item for item in projects_data if item.get("status") != "suspended"]
@@ -345,7 +359,10 @@ def review_set_cmd(
             choice = click.prompt("Choose project", type=click.IntRange(1, len(active_projects)))
             selected = active_projects[choice - 1]
         bound_project = set_project_server(root, project, str(selected["id"])) if project else None
-        env_path = save_review_env(root, resolved_server, resolved_api_key)
+        if resolved_api_key.startswith("flc_"):
+            env_path = save_review_server(root, resolved_server, env_api_key if env_server == resolved_server else None)
+        else:
+            env_path = save_review_env(root, resolved_server, resolved_api_key)
     except (ReviewError, FloopProjectError) as exc:
         click.secho(f"✗ {exc}", fg="red", err=True)
         raise SystemExit(1) from exc
@@ -395,21 +412,24 @@ def review_upload_cmd(
         local_version_id = resolve_version_id(root, local_project_id, version)
         local_project = get_project(root, local_project_id)
         resolved_project = server_project or local_project.server_project
-        resolved_api_key = api_key or env_api_key or os.environ.get("FLOOP_API_KEY")
+        resolved_api_key = _review_credential(resolved_server, env_server, env_api_key, api_key)
         if not resolved_project or not resolved_api_key:
-            env_path = write_review_env_template(root, server_url=resolved_server, api_key=resolved_api_key)
+            env_path = root / ".floop" / "floop.env"
+            next_command = f"floop review set --project {local_project_id}"
+            if not resolved_api_key:
+                next_command = f"floop login --server-url {resolved_server}"
             payload = {
                 "status": "setup_required",
                 "uploaded": False,
                 "envPath": str(env_path.relative_to(root)),
-                "missing": [name for name, value in {"localProject.serverProject": resolved_project, "FLOOP_API_KEY": resolved_api_key}.items() if not value],
-                "nextCommand": f"floop review set --project {local_project_id}",
+                "missing": [name for name, value in {"localProject.serverProject": resolved_project, "authorization": resolved_api_key}.items() if not value],
+                "nextCommand": next_command,
             }
             if json_output:
                 click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
                 return
             click.secho("⚠ floop review setup required", fg="yellow")
-            click.echo(f"NEXT: run 'floop review set --project {local_project_id}'.")
+            click.echo(f"NEXT: run '{next_command}'.")
             return
         version_dir = resolve_version_dir(root, local_project_id, local_version_id)
         archive = create_review_archive(version_dir)
@@ -606,19 +626,34 @@ def _resolve_review_settings(
             resolved_local_project = None
     local_binding = get_project(project_dir, resolved_local_project).server_project if resolved_local_project else None
     resolved_project = server_project or local_binding
-    resolved_api_key = api_key or env_api_key or os.environ.get("FLOOP_API_KEY")
+    resolved_api_key = _review_credential(resolved_server, env_server, env_api_key, api_key)
     missing = []
     if not resolved_project:
         missing.append("localProject.serverProject or --server-project")
     if not resolved_api_key:
-        missing.append("FLOOP_API_KEY")
+        missing.append("authorization")
     if missing:
-        if resolved_local_project:
+        if not resolved_api_key:
+            next_step = f"Run 'floop login --server-url {resolved_server}'."
+        elif resolved_local_project:
             next_step = f"Run 'floop review set --project {resolved_local_project}'."
         else:
             next_step = "Pass --project <local-project> or --server-project <server-project>."
         raise ReviewError(f"Review setup required. Missing: {', '.join(missing)}. {next_step}")
     return resolved_server, resolved_project, resolved_api_key
+
+
+def _review_credential(server: str, env_server: str | None, env_key: str | None, override: str | None) -> str | None:
+    explicit = override or os.environ.get("FLOOP_API_KEY")
+    if explicit:
+        return explicit
+    legacy = env_key if env_server in {None, server} else None
+    if legacy and server != DEFAULT_SERVER_URL:
+        return legacy
+    try:
+        return get_access_token(server) or legacy
+    except CredentialStoreError:
+        return legacy
 
 
 def _resolve_review_set_server(server_url: str | None, env_server: str | None, *, json_output: bool) -> str:

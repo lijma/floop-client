@@ -99,20 +99,24 @@ def ensure_review_env_gitignored(project_dir: Path) -> None:
 
 def save_review_env(project_dir: Path, server_url: str, api_key: str) -> Path:
     """Persist review settings in .floop/floop.env for non-interactive uploads."""
+    clean_api_key = api_key.strip()
+    if not clean_api_key:
+        raise ReviewError("API key cannot be empty.")
+    return save_review_server(project_dir, server_url, clean_api_key)
+
+
+def save_review_server(project_dir: Path, server_url: str, legacy_key: str | None = None) -> Path:
+    """Save the server target and any existing legacy key for that server."""
     floop_dir = project_dir / ".floop"
     if not floop_dir.exists():
         raise ReviewError(".floop/ not found. Run 'floop init' first.")
 
     normalized_server = normalize_server_url(server_url)
-    clean_api_key = api_key.strip()
-    if not clean_api_key:
-        raise ReviewError("API key cannot be empty.")
-
     env_path = floop_dir / ENV_FILE_NAME
     env_path.write_text(
         "# floop settings. Keep this file private.\n"
         f"FLOOP_SERVER_URL={normalized_server}\n"
-        f"FLOOP_API_KEY={clean_api_key}\n",
+        + (f"FLOOP_API_KEY={legacy_key}\n" if legacy_key else ""),
         encoding="utf-8",
     )
     return env_path
@@ -141,7 +145,7 @@ def write_review_env_template(
     env_path = floop_dir / ENV_FILE_NAME
     env_path.write_text(
         "# floop settings. Keep this file private.\n"
-        "# Fill FLOOP_API_KEY before running floop review.\n"
+        "# Run floop login to authorize the CLI. API keys support CI and legacy servers.\n"
         "# Project selection and server project ids are stored in .floop/projects.csv.\n"
         f"FLOOP_SERVER_URL={normalize_server_url(selected_server)}\n"
         f"FLOOP_API_KEY={selected_api_key}\n",
@@ -268,11 +272,12 @@ def _request_json(
         method=method,
         headers=headers,
     )
-    open_request = opener or urllib.request.urlopen
+    open_request = opener or _credential_opener(api_key)
 
     try:
         response = open_request(request, timeout=timeout)
     except urllib.error.HTTPError as exc:
+        _check_authorization_error(exc, api_key, server_url)
         message = _extract_error_message(exc.read())
         raise ReviewError(f"floop-server request failed ({exc.code}): {message}") from exc
     except urllib.error.URLError as exc:
@@ -385,11 +390,12 @@ def upload_review(
             "Content-Length": str(len(body)),
         },
     )
-    open_request = opener or urllib.request.urlopen
+    open_request = opener or _credential_opener(api_key)
 
     try:
         response = open_request(request, timeout=timeout)
     except urllib.error.HTTPError as exc:
+        _check_authorization_error(exc, api_key, normalized_server)
         message = _extract_error_message(exc.read())
         raise ReviewError(f"Upload failed ({exc.code}): {message}") from exc
     except urllib.error.URLError as exc:
@@ -407,6 +413,19 @@ def upload_review(
     if not data.get("previewUrl"):
         raise ReviewError("Upload succeeded but server did not return a previewUrl.")
     return data
+
+
+def _credential_opener(credential: str):
+    if credential.strip().startswith("flc_"):
+        from floop.auth import open_without_redirect
+
+        return open_without_redirect
+    return urllib.request.urlopen
+
+
+def _check_authorization_error(error: urllib.error.HTTPError, credential: str, server_url: str):
+    if error.code == 401 and credential.strip().startswith("flc_"):
+        raise ReviewError(f"Floop authorization is no longer valid. Run 'floop login --server-url {server_url}'.") from error
 
 
 def list_review_versions(

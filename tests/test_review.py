@@ -44,6 +44,29 @@ class FakeResponse:
         self.closed = True
 
 
+def test_review_does_not_redirect_or_retry_a_revoked_cli_token(monkeypatch):
+    def rejected(request, timeout):
+        assert request.get_header("Authorization") == "Bearer flc_token"
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO())
+
+    monkeypatch.setattr("floop.auth.open_without_redirect", rejected)
+    with pytest.raises(ReviewError, match="floop login --server-url https://server"):
+        list_review_projects(server_url="https://server", api_key="flc_token")
+    with pytest.raises(ReviewError, match="floop login --server-url https://server"):
+        upload_review(server_url="https://server", project_key="p", version_label="v1", archive_bytes=b"zip", api_key="flc_token")
+
+
+def test_legacy_upload_response_without_close_and_non_object_version(monkeypatch):
+    class Response:
+        def read(self):
+            return b'{"previewUrl":"/p/demo"}'
+
+    result = upload_review(server_url="https://server", project_key="p", version_label="v1", archive_bytes=b"zip", api_key="key", opener=lambda *args, **kwargs: Response())
+    assert result["previewUrl"] == "https://server/p/demo"
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: FakeResponse({"items": [None]}))
+    assert list_review_versions(server_url="https://server", project_key="p", api_key="key") == [None]
+
+
 def test_review_env(tmp_path):
     ensure_workspace(tmp_path)
     assert load_floop_config(tmp_path) == {}

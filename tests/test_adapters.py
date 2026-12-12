@@ -9,8 +9,8 @@ def test_skill_contract_is_floop_only():
     assert "floop versions create" in content
     assert "floop review upload" in content
     assert "server comments" in content
-    assert "<server-url>/dashboard" in content
-    assert "API Keys" in content
+    assert "floop login --server-url <url>" in content
+    assert "confirmation code" in content
     assert "previewUrl" in content
     assert "Do not require `shareUrl`" in content
     combined = INSTRUCTION + content

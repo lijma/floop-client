@@ -1,10 +1,103 @@
 import json
 
+import pytest
 from click.testing import CliRunner
 
 from floop.cli import main
+from floop.auth import CredentialStoreError
 from floop.project import create_project, create_version, ensure_workspace, set_project_server
-from floop.review import get_review_env, save_review_env
+from floop.review import DEFAULT_SERVER_URL, ReviewError, get_review_env, save_review_env
+
+
+@pytest.fixture(autouse=True)
+def isolated_login(monkeypatch):
+    monkeypatch.setattr("floop.cli.get_access_token", lambda server: None)
+    monkeypatch.delenv("FLOOP_API_KEY", raising=False)
+
+
+def test_login_is_account_wide_and_workspace_independent(tmp_path, monkeypatch):
+    seen = []
+
+    def authorize(server, show_request):
+        seen.append(server)
+        show_request(server + "/cli/authorize/request", "ABCD-1234")
+
+    monkeypatch.setattr("floop.cli.authorize", authorize)
+    runner = CliRunner()
+    args = ["login", "--project-dir", str(tmp_path)]
+    result = runner.invoke(main, args)
+    assert result.exit_code == 0
+    assert seen == [DEFAULT_SERVER_URL]
+    assert "ABCD-1234" in result.output
+    assert "Authorized Floop CLI" in result.output
+    assert not (tmp_path / ".floop").exists()
+
+    def denied(*_):
+        raise ReviewError("Authorization denied")
+
+    monkeypatch.setattr("floop.cli.authorize", denied)
+    result = runner.invoke(main, [*args, "--server-url", "https://server.example"])
+    assert result.exit_code == 1
+    assert "Authorization denied" in result.output
+
+
+def test_review_binding_uses_account_login_for_new_projects(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "demo")
+    session_token = "flc_" + "t" * 43
+    monkeypatch.setattr("floop.cli.get_access_token", lambda server: session_token)
+    monkeypatch.setattr("floop.cli.list_review_projects", lambda **kwargs: [])
+    monkeypatch.setattr("floop.cli.create_review_project", lambda **kwargs: {"id": "new-remote", "name": kwargs["name"]})
+    runner = CliRunner()
+    args = ["review", "set", "--project", "demo", "--project-dir", str(tmp_path), "--json-output"]
+    result = runner.invoke(main, [*args, "--project-name", "  "])
+    assert result.exit_code == 1
+    assert "Project name cannot be empty" in result.output
+    result = runner.invoke(main, args)
+    assert result.exit_code == 0
+    assert json.loads(result.output)["serverProject"] == "new-remote"
+    assert get_review_env(tmp_path) == (DEFAULT_SERVER_URL, None)
+    assert session_token not in (tmp_path / ".floop/floop.env").read_text()
+
+
+def test_review_reports_missing_publish_target_separately_from_login(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "demo")
+    create_version(tmp_path, "demo", "v1")
+    monkeypatch.setattr("floop.cli.get_access_token", lambda server: "flc_" + "t" * 43)
+    runner = CliRunner()
+    root = ["--project-dir", str(tmp_path)]
+    result = runner.invoke(main, ["review", "upload", "--project", "demo", "--version", "v1", "--json-output", *root])
+    assert json.loads(result.output)["nextCommand"] == "floop review set --project demo"
+    result = runner.invoke(main, ["comments", "--project", "demo", "--version-id", "v", *root])
+    assert "floop review set --project demo" in result.output
+    monkeypatch.setattr("floop.cli.get_review_comments", lambda **kwargs: [])
+    result = runner.invoke(main, ["comments", "--server-project", "remote", "--version-id", "v", *root])
+    assert result.exit_code == 0
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    ensure_workspace(empty)
+    result = runner.invoke(main, ["comments", "--version-id", "v", "--project-dir", str(empty)])
+    assert "Pass --project" in result.output
+
+
+def test_existing_key_still_works_without_a_system_credential_store(tmp_path, monkeypatch):
+    ensure_workspace(tmp_path)
+    create_project(tmp_path, "demo")
+    save_review_env(tmp_path, DEFAULT_SERVER_URL, "legacy")
+
+    def no_store(_):
+        raise CredentialStoreError("No credential store")
+
+    def projects(**kwargs):
+        assert kwargs["api_key"] == "legacy"
+        return [{"id": "remote"}]
+
+    monkeypatch.setattr("floop.cli.get_access_token", no_store)
+    monkeypatch.setattr("floop.cli.list_review_projects", projects)
+    result = CliRunner().invoke(main, ["review", "set", "--project", "demo", "--project-dir", str(tmp_path), "--json-output"])
+    assert result.exit_code == 0
 
 
 def test_init_and_help(tmp_path):
@@ -474,14 +567,14 @@ def test_comments_require_review_setup(tmp_path):
 
     result = runner.invoke(main, ["comments", "--project", "demo", "--version-id", "v", "--project-dir", str(tmp_path)], catch_exceptions=False)
     assert result.exit_code == 1
-    assert "review set --project demo" in result.output
+    assert "floop login" in result.output
 
     empty_root = tmp_path / "empty"
     empty_root.mkdir()
     ensure_workspace(empty_root)
     result = runner.invoke(main, ["comments", "--version-id", "v", "--project-dir", str(empty_root)], catch_exceptions=False)
     assert result.exit_code == 1
-    assert "Pass --project" in result.output
+    assert "floop login" in result.output
 
 
 def test_review_help_and_missing_api_key_error(tmp_path, monkeypatch):
@@ -506,14 +599,8 @@ def test_review_help_and_missing_api_key_error(tmp_path, monkeypatch):
     )
     assert result.exit_code == 1
     assert called is False
-    assert "FLOOP_API_KEY is required" in result.output
-    assert "http://localhost:3000/dashboard" in result.output
-    assert "top-right user menu" in result.output
-    assert "API Keys" in result.output
-    assert ".floop/floop.env" in result.output
-    assert "--api-key <key>" in result.output
-    assert "FLOOP_API_KEY=<key>" in result.output
-    assert "floop API key" not in result.output
+    assert "floop login --server-url http://localhost:3000" in result.output
+    assert "--api-key or FLOOP_API_KEY" in result.output
 
 
 def test_review_set_uses_env_api_key_and_confirms_server(tmp_path, monkeypatch):

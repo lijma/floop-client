@@ -125,21 +125,16 @@ floop comments --project my-review --version v1 --version-id <server-version-id>
 
 ## Server Setup
 
-`floop init` accepts server settings:
+Connect the CLI to Floop SaaS in your browser:
 
 ```bash
-floop init --server-url <server-url> --api-key <key>
+floop login
+floop review set --project <project>
 ```
 
-If the API key is not available yet:
+Open the displayed link, sign in, and confirm the terminal code on the authorization page. The CLI can then access all projects, versions, and content available to the account. The operating system credential store saves the session. Revoke it from **Authorized clients** in the dashboard menu.
 
-1. Open `<server-url>/dashboard`.
-2. Use the top-right user menu.
-3. Choose `API Keys`.
-4. Create a key.
-5. Rerun `floop init --server-url <server-url> --api-key <key>`.
-
-You can also set `FLOOP_API_KEY` in the environment or in `.floop/floop.env`.
+For a custom server, pass `--server-url <url>` to `floop login` and `floop review set`. For CI or an older server, set `FLOOP_API_KEY` in the environment or use `--api-key`.
 
 ## Upload Contract
 
@@ -208,7 +203,8 @@ the selected values.
 ### Server
 
 ```bash
-floop review set --project <project> --server-url <server-url> --api-key <key>
+floop login
+floop review set --project <project>
 floop review upload --project <project> --version <version> --json-output
 floop comments --project <project> --version <local-version> --version-id <server-version-id> --json-output
 floop resolve <comment-id> --project <project> --version-id <server-version-id> --status resolved

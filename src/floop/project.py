@@ -78,8 +78,8 @@ def ensure_workspace(root: Path) -> bool:
     if not env_path.exists():
         env_path.write_text(
             "# floop settings. Keep this file private.\n"
-            "FLOOP_SERVER_URL=https://floop-server.vercel.app\n"
-            "FLOOP_API_KEY=flp_...\n",
+            "# Run floop login to authorize the CLI.\n"
+            "FLOOP_SERVER_URL=https://floop-server.vercel.app\n",
             encoding="utf-8",
         )
     _ensure_projects_csv(root)
