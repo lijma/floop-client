@@ -29,6 +29,17 @@ def test_skill_contract_is_floop_only():
     assert "fdesign" not in combined.lower()
 
 
+def test_every_agent_gets_the_version_and_credential_guidance(tmp_path):
+    for name, adapter in ADAPTERS.items():
+        (tmp_path / name).mkdir()
+        paths = adapter().install(tmp_path / name)
+        text = "\n".join(path.read_text(encoding="utf-8") for path in paths)
+        for term in ("--url", "serverProject", "versionId", "floop feedback key",
+                     "rotates", "warnings", "sdk:", "https://github.com/lijma/floop-sdk"):
+            assert term in text, (name, term)
+        assert "Do not upload an empty version directory" not in text
+
+
 def test_supported_agents_install_review_skill(tmp_path):
     assert set(SUPPORTED_AGENTS) == set(ADAPTERS)
     for agent, adapter_class in ADAPTERS.items():
