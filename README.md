@@ -55,8 +55,8 @@ floop versions use <version> --project <project>
 floop review upload --project <project> --version <version> --json-output
 ```
 
-8. Give the user `previewUrl`. The CLI upload API does not require or return a
-   `shareUrl`; users can open the preview UI and click `Share`.
+8. Give the user `previewUrl`. The project Owner creates or copies the project
+   Share Link through the preview UI or the dedicated project share API.
 9. Read comments when requested:
 
 ```bash
@@ -138,13 +138,24 @@ For a custom server, pass `--server-url <url>` to `floop login` and `floop revie
 
 ## Upload Contract
 
+### Review a live website
+
+```bash
+floop versions create v2 --project my-review --url https://app.example.com
+floop review upload --project my-review --version v2 --json-output
+```
+
+A URL version stores the live HTTPS address in local metadata and registers it
+with the bound server project. The review page supports page and viewport
+coordinate feedback, and an existing project share link follows the newest ready
+version. To preserve an exact deployment, use a unique URL for each release.
+
 The upload API succeeds when it returns `previewUrl`.
 
 ```json
 {
   "uploaded": true,
-  "previewUrl": "https://...",
-  "shareUrl": null
+  "previewUrl": "https://..."
 }
 ```
 

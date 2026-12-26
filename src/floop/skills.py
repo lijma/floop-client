@@ -30,6 +30,7 @@ Core commands:
 - `floop projects use <project>`
 - `floop versions --project <project>`
 - `floop versions create <version> --project <project> --artifact-type <type> --entrypoint index.html`
+- `floop versions create <version> --project <project> --url https://app.example.com`
 - `floop versions use <version> --project <project>`
 - `floop review set --project <project>`
 - `floop review upload --project <project> --version <version> --json-output`
@@ -101,15 +102,17 @@ and confirmation code right away. The user signs in and approves access to the
 account's projects, versions, and content. Wait for login to succeed, then retry
 the command. `floop review set` binds the local project to its publish target.
 
+For a live website, create a URL version with
+`floop versions create <version> --project <project> --url https://app.example.com`.
+The URL is saved in version metadata and the usual upload command registers the live website.
+
 Upload a local version:
 
 ```bash
 floop review upload --project <project> --version <version> --json-output
 ```
 
-Upload success requires `previewUrl`. The server no longer returns `shareUrl`
-from the CLI upload API. Show `previewUrl` to the user; the user can open the
-preview UI and click `Share` there when they want a share link.
+Upload success requires `previewUrl`. Show `previewUrl` to the user. The project Owner can explicitly create a project Share Link from the preview UI or the dedicated project share API.
 
 Read server comments:
 

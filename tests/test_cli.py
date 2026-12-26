@@ -325,7 +325,7 @@ def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert payload["uploaded"] is True
     assert payload["previewUrl"] == "https://server/preview"
-    assert payload["shareUrl"] is None
+    assert "shareUrl" not in payload
     assert (version.path / "floop.upload.json").is_file()
 
     result = runner.invoke(

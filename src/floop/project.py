@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +55,7 @@ class LocalVersion:
     message: str = ""
     created_at: str = ""
     legacy: bool = False
+    source_url: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -64,6 +66,7 @@ class LocalVersion:
             "message": self.message,
             "createdAt": self.created_at,
             "legacy": self.legacy,
+            **({"sourceType": "url", "sourceUrl": self.source_url} if self.source_url else {}),
         }
 
 
@@ -257,7 +260,19 @@ def create_version(
     message: str = "",
     artifact_type: str = "custom",
     entrypoint: str = "index.html",
+    source_url: str | None = None,
 ) -> LocalVersion:
+    if source_url is not None:
+        source_url = source_url.strip()
+        try:
+            parsed = urlsplit(source_url)
+            _ = parsed.port  # Validate the optional port before saving metadata.
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+                raise ValueError("Invalid live URL")
+            if len(source_url) > 2048 or any(character.isspace() for character in source_url):
+                raise ValueError("Invalid live URL")
+        except ValueError as exc:
+            raise FloopProjectError("Provide a valid HTTPS URL without embedded credentials.") from exc
     project_id = resolve_project_id(root, project)
     project_path = resolve_project_dir(root, project_id)
     if project_path == _legacy_project_path(root, project_id):
@@ -275,6 +290,8 @@ def create_version(
         "entrypoint": entrypoint.strip() or "index.html",
         "createdAt": _now(),
     }
+    if source_url:
+        metadata.update(sourceType="url", sourceUrl=source_url, entrypoint="")
     legacy = project_path == _legacy_project_path(root, project_id)
     _write_version_metadata(path, metadata)
     if not legacy:
@@ -308,6 +325,11 @@ def resolve_version_dir(root: Path, project: str | None = None, version: str | N
     if legacy.exists():  # pragma: no cover - resolve_version_id already validated this.
         return legacy
     raise FloopProjectError(f"Version '{version_id}' not found for project '{project_id}'.")  # pragma: no cover
+
+
+def version_source_url(version_dir: Path) -> str | None:
+    """Return the URL of a locally registered live version, if any."""
+    return _version_from_path(version_dir).source_url
 
 
 def write_upload_cache(version_dir: Path, payload: dict) -> Path:
@@ -415,10 +437,11 @@ def _version_from_metadata(path: Path, metadata: dict, *, legacy: bool = False) 
         version=str(metadata.get("version") or path.name),
         path=path,
         artifact_type=str(metadata.get("artifactType") or "custom"),
-        entrypoint=str(metadata.get("entrypoint") or "index.html"),
+        entrypoint="" if metadata.get("sourceUrl") else str(metadata.get("entrypoint") or "index.html"),
         message=str(metadata.get("message") or ""),
         created_at=str(metadata.get("createdAt") or ""),
         legacy=legacy,
+        source_url=metadata.get("sourceUrl"),
     )
 
 

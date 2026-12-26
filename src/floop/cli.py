@@ -27,6 +27,7 @@ from floop.project import (
     set_project_server,
     write_comments_cache,
     write_upload_cache,
+    version_source_url,
 )
 from floop.review import (
     DEFAULT_SERVER_URL,
@@ -42,6 +43,7 @@ from floop.review import (
     save_review_server,
     update_comment_status,
     upload_review,
+    publish_url_review,
     write_review_env_template,
 )
 
@@ -219,32 +221,37 @@ def versions_list_cmd(project: str, project_dir: Path, json_output: bool):
 @click.option("--project", required=True, help="Local floop project name.")
 @click.option("--message", "-m", default="", help="Version note.")
 @click.option("--artifact-type", default="custom", help="Artifact owner/type.")
-@click.option("--entrypoint", default="index.html", help="Entrypoint inside the version directory.")
+@click.option("--entrypoint", default=None, help="Entrypoint inside the version directory.")
+@click.option("--url", default=None, help="Register a live HTTPS URL instead of static files.")
 @click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".", help=PROJECT_DIR_HELP)
 def versions_create_cmd(
     version: str,
     project: str,
     message: str,
     artifact_type: str,
-    entrypoint: str,
+    entrypoint: str | None,
+    url: str | None,
     project_dir: Path,
 ):
-    """Create .floop/<project>/<version>/ for files to upload."""
+    """Create a static or live URL version."""
     try:
+        if url is not None and entrypoint is not None:
+            raise FloopProjectError("--url and --entrypoint are mutually exclusive.")
         created = create_version(
             project_dir.resolve(),
             project,
             version,
             message=message,
             artifact_type=artifact_type,
-            entrypoint=entrypoint,
+            entrypoint=entrypoint or "index.html",
+            source_url=url,
         )
     except FloopProjectError as exc:
         click.secho(f"✗ {exc}", fg="red", err=True)
         raise SystemExit(1) from exc
     click.secho(f"✓ Version '{created.version}' created", fg="green", bold=True)
     click.echo(f"  {created.path.relative_to(project_dir.resolve())}")
-    click.echo("  next: put uploadable files in this directory")
+    click.echo("  next: run floop review upload" if created.source_url else "  next: put uploadable files in this directory")
 
 
 @versions.command("use")
@@ -432,15 +439,27 @@ def review_upload_cmd(
             click.echo(f"NEXT: run '{next_command}'.")
             return
         version_dir = resolve_version_dir(root, local_project_id, local_version_id)
-        archive = create_review_archive(version_dir)
-        result = upload_review(
-            server_url=resolved_server,
-            project_key=resolved_project,
-            api_key=resolved_api_key,
-            archive_bytes=archive,
-            version_label=local_version_id,
-            timeout=timeout,
-        )
+        source_url = version_source_url(version_dir)
+        if source_url:
+            result = publish_url_review(
+                server_url=resolved_server,
+                project_key=resolved_project,
+                api_key=resolved_api_key,
+                source_url=source_url,
+                version_label=local_version_id,
+                timeout=timeout,
+            )
+        else:
+            archive = create_review_archive(version_dir)
+            result = upload_review(
+                server_url=resolved_server,
+                project_key=resolved_project,
+                api_key=resolved_api_key,
+                archive_bytes=archive,
+                version_label=local_version_id,
+                timeout=timeout,
+            )
+        result.pop("shareUrl", None)
         write_upload_cache(
             version_dir,
             {
@@ -462,7 +481,6 @@ def review_upload_cmd(
         "version": local_version_id,
         "versionId": result.get("versionId"),
         "previewUrl": result.get("previewUrl"),
-        "shareUrl": result.get("shareUrl"),
     }
     if json_output:
         click.echo(json.dumps(payload, indent=2, ensure_ascii=False))

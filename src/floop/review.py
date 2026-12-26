@@ -409,7 +409,7 @@ def upload_review(
             close()
 
     data["previewUrl"] = absolute_server_url(normalized_server, data.get("previewUrl"))
-    data["shareUrl"] = absolute_server_url(normalized_server, data.get("shareUrl"))
+    data.pop("shareUrl", None)
     if not data.get("previewUrl"):
         raise ReviewError("Upload succeeded but server did not return a previewUrl.")
     return data
@@ -464,7 +464,7 @@ def list_review_versions(
     for item in items:
         if isinstance(item, dict):
             item["previewUrl"] = absolute_server_url(normalized_server, item.get("previewUrl"))
-            item["shareUrl"] = absolute_server_url(normalized_server, item.get("shareUrl"))
+            item.pop("shareUrl", None)
 
     return items
 
@@ -506,6 +506,25 @@ def get_review_comments(
         raise ReviewError("Server response 'items' is not a list.")
 
     return items
+
+
+def publish_url_review(
+    *, server_url: str, project_key: str, api_key: str, source_url: str,
+    version_label: str, timeout: int = 60,
+) -> dict:
+    """Register a live URL using the existing authenticated review API."""
+    server = normalize_server_url(server_url)
+    project = urllib.parse.quote(project_key, safe="")
+    data = _request_json(
+        server_url=server, path=f"/api/v1/me/projects/{project}/versions/url",
+        api_key=api_key, method="POST",
+        payload={"sourceUrl": source_url, "versionLabel": version_label}, timeout=timeout,
+    )
+    data["previewUrl"] = absolute_server_url(server, data.get("previewUrl"))
+    data.pop("shareUrl", None)
+    if not data["previewUrl"]:
+        raise ReviewError("URL version published but server did not return a previewUrl.")
+    return data
 
 
 COMMENT_STATUSES = ("open", "in_review", "resolved")

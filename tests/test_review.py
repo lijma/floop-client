@@ -210,7 +210,7 @@ def test_upload_versions_comments_and_status(monkeypatch):
         version_label="demo",
         opener=upload_opener,
     )
-    assert result["shareUrl"] == "https://server/share/1"
+    assert "shareUrl" not in result
     assert result["previewUrl"] == "https://server/preview/1"
 
     with pytest.raises(ReviewError, match="Project key"):
@@ -240,7 +240,9 @@ def test_upload_versions_comments_and_status(monkeypatch):
         return {}
 
     monkeypatch.setattr("floop.review._request_json", request_stub)
-    assert list_review_versions(server_url="https://server", project_key="p", api_key="k")[0]["previewUrl"] == "https://server/p"
+    listed = list_review_versions(server_url="https://server", project_key="p", api_key="k")[0]
+    assert listed["previewUrl"] == "https://server/p"
+    assert "shareUrl" not in listed
     assert get_review_comments(server_url="https://server", project_key="p", version_id="v", api_key="k") == [{"id": "c1"}]
     assert update_comment_status(server_url="https://server", project_key="p", version_id="v", comment_id="c", status="resolved", api_key="k")["status"] == "resolved"
 
