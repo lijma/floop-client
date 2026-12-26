@@ -61,6 +61,7 @@ def test_review_binding_uses_account_login_for_new_projects(tmp_path, monkeypatc
 
 
 def test_review_reports_missing_publish_target_separately_from_login(tmp_path, monkeypatch):
+    monkeypatch.setattr("floop.cli.sdk_feedback_request", lambda **kwargs: {"items": []})
     ensure_workspace(tmp_path)
     create_project(tmp_path, "demo")
     create_version(tmp_path, "demo", "v1")
@@ -348,6 +349,7 @@ def test_review_upload_setup_required_and_success(tmp_path, monkeypatch):
 
 
 def test_review_set_comments_and_resolve(tmp_path, monkeypatch):
+    monkeypatch.setattr("floop.cli.sdk_feedback_request", lambda **kwargs: {"items": []})
     ensure_workspace(tmp_path)
     create_project(tmp_path, "demo")
     version = create_version(tmp_path, "demo", "v1")

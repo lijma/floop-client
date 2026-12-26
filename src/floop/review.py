@@ -476,7 +476,8 @@ def get_review_comments(
     version_id: str,
     api_key: str,
     timeout: int = 30,
-) -> list[dict]:
+    unified: bool = False,
+) -> list[dict] | dict:
     """Fetch all comments for a specific version from floop-server."""
     if not project_key.strip():
         raise ReviewError("Project key cannot be empty.")
@@ -492,7 +493,7 @@ def get_review_comments(
 
     response_data = _request_json(
         server_url=normalized_server,
-        path=path,
+        path=path + ("?model=unified" if unified else ""),
         method="GET",
         api_key=api_key,
         timeout=timeout,
@@ -505,6 +506,8 @@ def get_review_comments(
     if not isinstance(items, list):
         raise ReviewError("Server response 'items' is not a list.")
 
+    if unified and response_data.get("model") == "unified":
+        return response_data
     return items
 
 
@@ -525,6 +528,72 @@ def publish_url_review(
     if not data["previewUrl"]:
         raise ReviewError("URL version published but server did not return a previewUrl.")
     return data
+
+
+def sdk_feedback_request(
+    *,
+    server_url: str,
+    project_key: str,
+    version_id: str,
+    api_key: str,
+    issue_key: bool = False,
+    timeout: int = 60,
+) -> dict:
+    """Issue a version-scoped feedback key or retrieve SDK feedback."""
+    project = urllib.parse.quote(project_key, safe="")
+    version = urllib.parse.quote(version_id, safe="")
+    return _request_json(
+        server_url=server_url,
+        path=f"/api/v1/me/projects/{project}/versions/{version}/feedback",
+        api_key=api_key,
+        method="POST" if issue_key else "GET",
+        payload={} if issue_key else None,
+        timeout=timeout,
+    )
+
+
+def update_sdk_feedback_status(
+    *, server_url: str, project_key: str, version_id: str,
+    api_key: str, feedback_id: str, status: str, timeout: int = 60,
+) -> dict:
+    """Update SDK feedback processing status as the project owner."""
+    project = urllib.parse.quote(project_key, safe="")
+    version = urllib.parse.quote(version_id, safe="")
+    return _request_json(
+        server_url=server_url,
+        path=f"/api/v1/me/projects/{project}/versions/{version}/feedback",
+        api_key=api_key,
+        method="PATCH",
+        payload={"feedbackId": feedback_id, "status": status},
+        timeout=timeout,
+    )
+
+
+def download_sdk_feedback_attachment(
+    *,
+    server_url: str,
+    project_key: str,
+    version_id: str,
+    api_key: str,
+    feedback_id: str,
+    attachment_id: str,
+) -> bytes:
+    """Download a single attachment using the project owner's credential."""
+    project = urllib.parse.quote(project_key, safe="")
+    version = urllib.parse.quote(version_id, safe="")
+    query = urllib.parse.urlencode({"feedbackId": feedback_id, "attachmentId": attachment_id})
+    request = urllib.request.Request(
+        normalize_server_url(server_url) + f"/api/v1/me/projects/{project}/versions/{version}/feedback?{query}",
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    try:
+        with _credential_opener(api_key)(request, timeout=30) as response:
+            return response.read()
+    except urllib.error.HTTPError as exc:
+        _check_authorization_error(exc, api_key, server_url)
+        raise ReviewError(f"Feedback attachment request failed ({exc.code}).") from exc
+    except urllib.error.URLError as exc:
+        raise ReviewError(f"Could not reach floop-server: {exc.reason}") from exc
 
 
 COMMENT_STATUSES = ("open", "in_review", "resolved")

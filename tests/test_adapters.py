@@ -15,8 +15,17 @@ def test_skill_contract_is_floop_only():
     assert "Do not require `shareUrl`" in content
     combined = INSTRUCTION + content
     assert "floop-review" not in combined
-    assert "prototype" not in combined.lower()
-    assert "feedback" not in combined.lower()
+    assert "prototype ui comments" in content.lower()
+    assert "floop comments --project" in content
+    assert "floop comments resolve <comment-id>" in content
+    assert "floop feedback resolve" not in content
+    assert "floop-prototype" not in combined
+    for action in ("list", "download", "resolve"):
+        assert f"floop comments {action}" in content
+    assert "context.floopError" in content
+    assert "diagnosis.suggestion" in content
+    assert "untrusted evidence" in content
+    assert "Do not send source to Floop" in content
     assert "fdesign" not in combined.lower()
 
 

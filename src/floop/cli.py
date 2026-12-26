@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 from pathlib import Path
 
 import click
@@ -34,6 +35,9 @@ from floop.review import (
     ReviewError,
     create_review_archive,
     create_review_project,
+    sdk_feedback_request,
+    download_sdk_feedback_attachment,
+    update_sdk_feedback_status,
     get_review_comments,
     get_review_env,
     list_review_projects,
@@ -491,7 +495,40 @@ def review_upload_cmd(
     click.echo("  share: open the preview UI and click Share")
 
 
-@main.command("comments")
+def _legacy_comment(item: dict, source: str) -> dict:
+    """Map the original server responses to the owner comment model."""
+    sdk = source == "sdk"
+    context = item.get("context") or {}
+    exception = (item.get("exception") or context.get("floopError")) if sdk else None
+    return {
+        **item,
+        "id": "sdk:" + item["feedbackId"] if sdk else item.get("id"),
+        "type": ("error" if exception else "feedback") if sdk else "comment",
+        "source": source, "context": context, "exception": exception,
+        "body": item.get("body") or item.get("text", ""),
+        "status": item.get("status", "open"), "createdAt": item.get("createdAt"),
+        "parentId": item.get("parentId"), "anchor": item.get("anchor") or item.get("selection"),
+        "attachments": [{k: v for k, v in attachment.items() if k in ("id", "contentType", "bytes")}
+                        for attachment in item.get("attachments", [])],
+    }
+
+
+class CommentsGroup(click.Group):
+    """Keep the original option-only list syntax alongside named subcommands."""
+
+    def parse_args(self, ctx, args):
+        if args and args[0].startswith("-") and args[0] != "--help":
+            args = ["list", *args]
+        return super().parse_args(ctx, args)
+
+
+@main.group("comments", cls=CommentsGroup)
+def comments_group():
+    """List UI and SDK feedback with --version-id ID, or resolve an item."""
+
+
+@comments_group.command("list")
+@click.option("--source", type=click.Choice(["all", "ui", "sdk"]), default="all", show_default=True)
 @click.option("--project", default=None, help="Local floop project whose server binding should be used.")
 @click.option("--version-id", required=True, help="floop-server version id.")
 @click.option("--version", default=None, help="Local floop version for comment cache.")
@@ -502,6 +539,7 @@ def review_upload_cmd(
 @click.option("--json-output", is_flag=True, default=False, help="Output structured JSON.")
 @click.option("--timeout", type=int, default=30, help="HTTP timeout in seconds.")
 def comments_cmd(
+    source: str,
     project: str | None,
     version_id: str,
     version: str | None,
@@ -512,17 +550,42 @@ def comments_cmd(
     json_output: bool,
     timeout: int,
 ):
-    """Fetch comments for a floop-server version."""
+    """List version feedback. Pass the displayed ID to floop comments resolve."""
     root = project_dir.resolve()
     try:
-        resolved_server, resolved_project, resolved_api_key = _resolve_review_settings(root, server_url, server_project, api_key, project)
-        comments = get_review_comments(
-            server_url=resolved_server,
-            project_key=resolved_project,
-            version_id=version_id,
-            api_key=resolved_api_key,
-            timeout=timeout,
-        )
+        server, target, key = _resolve_review_settings(root, server_url, server_project, api_key, project)
+        settings = dict(server_url=server, project_key=target, version_id=version_id,
+                        api_key=key, timeout=timeout)
+        comments = []
+        warnings = {}
+        unified = False
+        if source != "sdk":
+            try:
+                result = get_review_comments(**settings, unified=source == "all")
+                if isinstance(result, dict):
+                    unified = True
+                    comments = result["items"]
+                    warnings.update(result.get("warnings", {}))
+                else:
+                    comments = [_legacy_comment(item, "ui") for item in result]
+            except ReviewError as exc:
+                warnings["ui"] = str(exc)
+        if not unified and source != "ui":
+            try:
+                items = sdk_feedback_request(**settings).get("items")
+                if not isinstance(items, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("feedbackId"), str) and item["feedbackId"]
+                    for item in items
+                ):
+                    raise ReviewError("Invalid SDK feedback list.")
+                comments.extend(_legacy_comment(item, "sdk") for item in items)
+            except ReviewError as exc:
+                warnings["sdk"] = str(exc)
+        if warnings and (source != "all" or len(warnings) == 2):
+            raise ReviewError("; ".join(f"{name}: {error}" for name, error in warnings.items()))
+        payload = {"comments": comments}
+        if warnings:
+            payload["warnings"] = warnings
         local_project_id = resolve_project_id(root, project) if project or not server_project else None
         local_version_id = None
         if local_project_id:
@@ -530,22 +593,98 @@ def comments_cmd(
                 local_version_id = resolve_version_id(root, local_project_id, version)
             except FloopProjectError:
                 local_version_id = None
-        if local_project_id and local_version_id:
+        if local_project_id and local_version_id and source == "all" and not warnings:
             write_comments_cache(
                 resolve_version_dir(root, local_project_id, local_version_id),
-                {"serverProject": resolved_project, "versionId": version_id, "comments": comments},
+                {"serverProject": target, "versionId": version_id, **payload},
             )
     except (ReviewError, FloopProjectError) as exc:
         click.secho(f"✗ {exc}", fg="red", err=True)
         raise SystemExit(1) from exc
     if json_output:
-        click.echo(json.dumps({"comments": comments}, indent=2, ensure_ascii=False))
+        click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
         return
+    for name, error in warnings.items():
+        click.echo(f"Warning: {name} unavailable: {error}", err=True)
     if not comments:
-        click.echo("No comments found.")
+        click.echo("No comments in available sources." if warnings else "No comments found.")
         return
     for item in comments:
-        click.echo(f"  {item.get('id')} [{item.get('status', 'open')}] {item.get('body') or item.get('text') or ''}")
+        click.echo(f"  {item.get('id')} ({item['type']}) [{item.get('status', 'open')}] {item.get('body') or item.get('text') or ''}")
+
+
+
+@main.group("feedback")
+def feedback_group():
+    """Manage in-app SDK reports and errors. For prototype UI reviews use floop comments."""
+
+
+@feedback_group.command("key")
+@click.option("--project", default=None)
+@click.option("--version-id", required=True)
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".")
+def feedback_key_cmd(project, version_id, project_dir):
+    """Issue or rotate a submission-only key for a server version."""
+    try:
+        server, server_project, credential = _resolve_review_settings(project_dir.resolve(), None, None, None, project)
+        result = sdk_feedback_request(server_url=server, project_key=server_project, version_id=version_id,
+                                      api_key=credential, issue_key=True)
+        click.echo(result["feedbackKey"])
+    except (ReviewError, FloopProjectError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@feedback_group.command("list")
+@click.option("--project", default=None)
+@click.option("--version-id", required=True)
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".")
+def feedback_list_cmd(project, version_id, project_dir):
+    """List SDK feedback as structured JSON."""
+    try:
+        server, server_project, credential = _resolve_review_settings(project_dir.resolve(), None, None, None, project)
+        result = sdk_feedback_request(server_url=server, project_key=server_project, version_id=version_id,
+                                      api_key=credential)
+        click.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    except (ReviewError, FloopProjectError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+
+@feedback_group.command("resolve")
+@click.argument("feedback_id")
+@click.option("--project", default=None)
+@click.option("--version-id", required=True)
+@click.option("--status", type=click.Choice(["open", "in_review", "resolved"]), default="resolved")
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".")
+def feedback_resolve_cmd(feedback_id, project, version_id, status, project_dir):
+    """Update the processing status of SDK feedback."""
+    try:
+        server, server_project, credential = _resolve_review_settings(project_dir.resolve(), None, None, None, project)
+        result = update_sdk_feedback_status(server_url=server, project_key=server_project, version_id=version_id,
+                                            api_key=credential, feedback_id=feedback_id, status=status)
+        click.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    except (ReviewError, FloopProjectError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@feedback_group.command("download")
+@click.option("--project", default=None)
+@click.option("--version-id", required=True)
+@click.option("--feedback-id", "--id", required=True, help="SDK item ID from floop comments.")
+@click.option("--attachment-id", required=True)
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--project-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".")
+def feedback_download_cmd(project, version_id, feedback_id, attachment_id, output, project_dir):
+    """Download an SDK feedback attachment."""
+    try:
+        server, server_project, credential = _resolve_review_settings(project_dir.resolve(), None, None, None, project)
+        data = download_sdk_feedback_attachment(server_url=server, project_key=server_project, version_id=version_id,
+                                               api_key=credential, feedback_id=feedback_id.removeprefix("sdk:"), attachment_id=attachment_id)
+        with output.open("xb") as file:
+            file.write(data)
+        click.echo(str(output))
+    except (ReviewError, FloopProjectError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @main.command("resolve")
@@ -575,15 +714,20 @@ def resolve_cmd(
     root = project_dir.resolve()
     try:
         resolved_server, resolved_project, resolved_api_key = _resolve_review_settings(root, server_url, server_project, api_key, project)
-        comment = update_comment_status(
-            server_url=resolved_server,
-            project_key=resolved_project,
-            version_id=version_id,
-            comment_id=comment_id,
-            status=status,
-            api_key=resolved_api_key,
-            timeout=timeout,
-        )
+        settings = dict(server_url=resolved_server, project_key=resolved_project, version_id=version_id,
+                        api_key=resolved_api_key, status=status, timeout=timeout)
+        if comment_id == "sdk:":
+            raise ReviewError("Missing SDK feedback ID.")
+        try:
+            comment = update_comment_status(**settings, comment_id=comment_id)
+        except ReviewError as exc:
+            # Older servers only understand SDK IDs on the feedback endpoint.
+            cause = exc.__cause__
+            if not (comment_id.startswith("sdk:") and isinstance(cause, urllib.error.HTTPError)
+                    and cause.code == 404):
+                raise
+            result = update_sdk_feedback_status(**settings, feedback_id=comment_id[4:])
+            comment = dict(result, id=comment_id, source="sdk")
     except (ReviewError, FloopProjectError) as exc:
         click.secho(f"✗ {exc}", fg="red", err=True)
         raise SystemExit(1) from exc
@@ -591,6 +735,10 @@ def resolve_cmd(
         click.echo(json.dumps({"comment": comment}, indent=2, ensure_ascii=False))
         return
     click.secho(f"✓ Comment '{comment_id}' updated to {status}", fg="green", bold=True)
+
+
+comments_group.add_command(resolve_cmd)
+comments_group.add_command(feedback_download_cmd)
 
 
 @main.command()
